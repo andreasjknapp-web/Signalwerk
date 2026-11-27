@@ -1,0 +1,1 @@
+libusb v1.0.27 (github.com/libusb/libusb), only the Windows and Linux backends

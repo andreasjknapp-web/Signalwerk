@@ -130,6 +130,8 @@ void RackUi::draw() {
         fg->AddText(p, col::text, message.c_str());
     }
     ImGui::End();
+    // the modules' own windows (a large spectrum explorer and the like)
+    for (Module* m : rack_.modules()) m->drawWindows();
 }
 
 void RackUi::topBar() {

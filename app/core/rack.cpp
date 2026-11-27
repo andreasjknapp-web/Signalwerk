@@ -49,6 +49,12 @@ struct Rack::Node {
     bool started = false;
 };
 
+void Signal::copyFrom(const Signal& s) {
+    if (audio.size() == s.audio.size()) std::memcpy(audio.data(), s.audio.data(), sizeof(float) * audio.size());
+    iq.assign(s.iq.begin(), s.iq.end());   // within the reserved capacity: no allocation
+    silent = s.silent; iqRate = s.iqRate; centreHz = s.centreHz; markHz = s.markHz; markSeq = s.markSeq;
+}
+
 Rack::Rack() { silence_.audio.assign((size_t)kBlock * 2, 0.f); }
 Rack::~Rack() { stop(); }
 
@@ -88,7 +94,11 @@ Module* Rack::adopt(Module* mod, float x, float y, int id) {
     const auto outs = m->outputs();
     n->nOut = outs.size();
     n->outs.resize(outs.size());
-    for (size_t i = 0; i < outs.size(); i++) { n->outs[i].type = outs[i].type; n->outs[i].audio.assign((size_t)kBlock * 2, 0.f); }
+    for (size_t i = 0; i < outs.size(); i++) {
+        n->outs[i].type = outs[i].type;
+        n->outs[i].audio.assign((size_t)kBlock * 2, 0.f);
+        if (outs[i].type == PortType::IQ) n->outs[i].iq.reserve(kIqMax);
+    }
     n->in.assign(m->inputs().size(), nullptr);
     n->peak.reset(new std::atomic<float>[std::max<size_t>(1, outs.size())]);
     for (size_t i = 0; i < std::max<size_t>(1, outs.size()); i++) n->peak[i].store(-120.f);
@@ -200,15 +210,15 @@ void Rack::processBlock() {
         Module* m = n->mod.get();
         if (m->bypass.load(std::memory_order_relaxed) && m->canBypass() && n->nOut > 0) {
             const Signal* s = n->in.empty() || !n->in[0] ? &silence_ : n->in[0];
-            std::memcpy(n->outs[0].audio.data(), s->audio.data(), sizeof(float) * (size_t)kBlock * 2);
-            n->outs[0].silent = s->silent;
-            for (size_t o = 1; o < n->nOut; o++) { std::fill(n->outs[o].audio.begin(), n->outs[o].audio.end(), 0.f); n->outs[o].silent = true; }
+            n->outs[0].copyFrom(*s);
+            for (size_t o = 1; o < n->nOut; o++) { std::fill(n->outs[o].audio.begin(), n->outs[o].audio.end(), 0.f); n->outs[o].iq.clear(); n->outs[o].silent = true; }
         } else {
             m->process(n->in.data(), n->outs.data());
         }
         for (size_t o = 0; o < n->nOut; o++) {
             float pk = 0.f;
             if (n->outs[o].type == PortType::Audio) for (float v : n->outs[o].audio) pk = std::max(pk, std::fabs(v));
+            else if (n->outs[o].type == PortType::IQ) for (const cf32& v : n->outs[o].iq) pk = std::max(pk, std::max(std::fabs(v.real()), std::fabs(v.imag())));
             const float db = pk > 1e-6f ? 20.f * std::log10(pk) : -120.f;
             const float prev = n->peak[o].load(std::memory_order_relaxed);
             n->peak[o].store(std::max(db, prev - 0.2f), std::memory_order_relaxed);   // falls 20 dB per second

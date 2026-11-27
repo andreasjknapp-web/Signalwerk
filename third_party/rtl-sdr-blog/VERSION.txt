@@ -1,0 +1,2 @@
+aed0ea19f3a273370a13c9009b96313c75d54c7b Sun Mar 22 15:43:32 2026 +1300
+Signalwerk change: librtlsdr.c defines min() when the platform headers do not (NOMINMAX builds).

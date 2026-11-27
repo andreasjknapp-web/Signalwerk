@@ -6,6 +6,7 @@
 // atomics (or the lock-free configs of the filter library).
 #pragma once
 #include <atomic>
+#include <complex>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -16,6 +17,8 @@ namespace sw {
 
 constexpr int kRate = 48000;     // the rack's sample rate (audio)
 constexpr int kBlock = 480;      // frames per processing block: 10 ms
+constexpr int kIqMax = 48000;    // most IQ samples one block can carry (3.2 MS/s for 10 ms, with room for catching up)
+using cf32 = std::complex<float>;
 
 enum class PortType { Audio = 0, IQ, Text, Image };
 const char* portTypeName(PortType t);
@@ -25,11 +28,21 @@ struct PortDesc {
     PortType type = PortType::Audio;
 };
 
-// One block of signal on an output: audio is interleaved stereo float, kBlock frames.
+// One block of signal on an output.
+// Audio: interleaved stereo float, kBlock frames.
+// IQ: complex baseband, as many samples as the source delivered in these 10 ms (about rate / 100; the count varies a little because
+// the radio's clock is not the PC's). iqRate is the sample rate, centreHz the radio frequency at 0 Hz.
 struct Signal {
     PortType type = PortType::Audio;
     std::vector<float> audio;      // kBlock * 2
     bool silent = true;            // nothing was produced this block (unconnected / stopped source)
+    std::vector<cf32> iq;          // reserved kIqMax; size() is this block's count
+    double iqRate = 0;
+    double centreHz = 0;
+    // a frequency picked by clicking in a spectrum explorer: receivers further down take it over when markSeq changes
+    double markHz = 0;
+    uint32_t markSeq = 0;
+    void copyFrom(const Signal& s);   // without allocating
 };
 
 // A setting as text, for saving chains: the module lists its fields once, the rack reads and writes them.
@@ -69,6 +82,8 @@ public:
     virtual bool drawSettings() { return false; }
     // a one-line status under the box title (UI thread), e.g. "Squelch zu"
     virtual std::string status() const { return {}; }
+    // free windows of the module (UI thread, every frame, also when the module is not selected), e.g. a large spectrum
+    virtual void drawWindows() {}
     // optional picture inside the box on the canvas (UI thread): height in pixels at 96 dpi, and the drawing (an ImDrawList*)
     virtual float boxViewHeight() const { return 0.f; }
     virtual void drawBox(void* drawList, float x0, float y0, float x1, float y1) { (void)drawList; (void)x0; (void)y0; (void)x1; (void)y1; }

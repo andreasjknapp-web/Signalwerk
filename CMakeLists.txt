@@ -26,10 +26,39 @@ endif()
 # the signal processing taken from OnAir (filters so far; receivers and decoders follow)
 add_library(swdsp STATIC
   lib/src/audio_cleanup.cpp lib/src/audio_control.cpp lib/src/neural_nr.cpp lib/src/am_proc.cpp
-  lib/src/tones_proto.cpp lib/src/noise_blanker.cpp lib/src/dsp_compat.cpp
+  lib/src/tones_proto.cpp lib/src/noise_blanker.cpp lib/src/dsp_compat.cpp lib/src/exact_resampler.cpp lib/src/iq_dsp.cpp
   lib/src/x40/x40_cwkeying.cpp lib/src/x40/x40_fskan.cpp lib/src/x40/x40_afsk.cpp)
 target_include_directories(swdsp PUBLIC lib/include lib/src/x40)
 target_link_libraries(swdsp PUBLIC rnnoise)
+
+# libusb (LGPL-2.1) and the RTL-SDR Blog driver (GPL-2.0-or-later), vendored and linked statically: no rtlsdr.dll to install.
+# On Windows the stick needs the WinUSB driver (Zadig) once.
+set(LUSB third_party/libusb/libusb)
+add_library(usb1 STATIC ${LUSB}/core.c ${LUSB}/descriptor.c ${LUSB}/hotplug.c ${LUSB}/io.c ${LUSB}/strerror.c ${LUSB}/sync.c)
+target_include_directories(usb1 PUBLIC ${LUSB})
+if(WIN32)
+  target_sources(usb1 PRIVATE ${LUSB}/os/events_windows.c ${LUSB}/os/threads_windows.c ${LUSB}/os/windows_common.c
+    ${LUSB}/os/windows_usbdk.c ${LUSB}/os/windows_winusb.c)
+  target_include_directories(usb1 PRIVATE third_party/libusb/msvc)
+else()
+  target_sources(usb1 PRIVATE ${LUSB}/os/events_posix.c ${LUSB}/os/threads_posix.c ${LUSB}/os/linux_usbfs.c ${LUSB}/os/linux_netlink.c)
+  target_include_directories(usb1 PRIVATE third_party/libusb/posix)
+  find_package(Threads REQUIRED)
+  target_link_libraries(usb1 PUBLIC Threads::Threads)
+endif()
+add_library(rtlsdr STATIC
+  third_party/rtl-sdr-blog/src/librtlsdr.c third_party/rtl-sdr-blog/src/tuner_e4k.c third_party/rtl-sdr-blog/src/tuner_fc0012.c
+  third_party/rtl-sdr-blog/src/tuner_fc0013.c third_party/rtl-sdr-blog/src/tuner_fc2580.c third_party/rtl-sdr-blog/src/tuner_r82xx.c)
+target_include_directories(rtlsdr PUBLIC third_party/rtl-sdr-blog/include)
+target_compile_definitions(rtlsdr PUBLIC rtlsdr_STATIC)
+target_link_libraries(rtlsdr PUBLIC usb1)
+if(MSVC)
+  target_compile_options(usb1 PRIVATE /wd4996 /wd4200)
+  target_compile_options(rtlsdr PRIVATE /wd4996 /wd4244 /wd4267)
+else()
+  target_compile_options(usb1 PRIVATE -w)
+  target_compile_options(rtlsdr PRIVATE -w)
+endif()
 
 include(cmake/embed.cmake)
 set(GEN ${CMAKE_BINARY_DIR}/generated)
@@ -48,7 +77,7 @@ add_library(swapp STATIC
   app/ui/widgets.cpp app/ui/rack_ui.cpp
   ${GEN}/fonts_embedded.cpp)
 target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
-target_link_libraries(swapp PUBLIC swdsp imgui)
+target_link_libraries(swapp PUBLIC swdsp imgui rtlsdr)
 if(WIN32)
   target_link_libraries(swapp PUBLIC winmm)
 else()

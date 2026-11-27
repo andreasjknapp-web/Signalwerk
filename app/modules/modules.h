@@ -21,6 +21,21 @@ Module* makeFilePlayer();
 Module* makeCwKeying();
 Module* makeFskAnalysis();
 Module* makeAfskAnalysis();
+Module* makeRtlSdr();
+Module* makeIqTestSignal();
+Module* makeIqNoiseBlanker();
+Module* makeReceiver();
+Module* makeIqExplorer();
+
+// where the receivers listen: they publish it every frame, spectrum explorers draw it (UI thread)
+struct RxMark {
+    int id = 0;
+    double hz = 0, lo = 0, hi = 0;   // tuned frequency and channel edges relative to it
+    std::string label;
+};
+void publishRxMark(const RxMark& m);
+void dropRxMark(int id);
+std::vector<RxMark> rxMarks();
 
 // file dialogs: set by the Windows program (main_win32.cpp); without them the modules show a text field only
 using FileDialogFn = std::string (*)(const char* title);
@@ -35,6 +50,9 @@ bool recorderStart(Module* m, const std::string& folder, int format, bool mono, 
 void recorderStop(Module* m);
 bool filePlayerLoad(Module* m, const std::string& path, bool loop);
 bool filePlayerAtEnd(Module* m);
+void receiverSetForTest(Module* m, int mode, double hz);   // mode: 0 AM, 1 USB, 2 LSB, 3 CW, 4 NFM, 5 WFM
+void iqTestSetup(Module* m, int rateIdx, double centreHz);
+void explorerClick(Module* m, double hz);
 
 std::string deviceOfModule(Module* m);   // the sound device a source or speaker uses ("" = default or not a device module)
 

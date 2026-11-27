@@ -62,3 +62,25 @@ Eigene Werkzeuge: Spektrum mit Wasserfall, Pegelmesser, Aufnahme (WAV, eigener S
 miniaudio, eigener Lese-Thread). Werkzeuge reichen den Ton jetzt unverändert weiter.
 
 Oberfläche: lange Modulnamen und Zustandszeilen werden sauber gekürzt (vorher konnte die Kürzung ein Umlaut-Zeichen zerschneiden).
+
+## Signalwerk Stufe 3: RTL-SDR und Empfänger
+
+Übernommen aus OnAir: Mischer, Halbband-Dezimator und Tiefpass-Entwurf (`qo100_dsp`, `dmr_dsp`) als `lib/src/iq_dsp.cpp`,
+der exakte Umtaster (`exact_resampler.cpp`, nur der Diagnose-Aufruf entfernt), Kanalbreiten, Filterkanten und Demodulation des
+allgemeinen Empfängers (`general_rx.cpp`), der AM-Prozessor und der Störaustaster.
+
+Neu geschrieben statt übernommen:
+
+- **Empfängerkern** (`app/modules/receiver.cpp`): OnAirs `general_rx.cpp` hängt an Tonausgabe, Aufnahme, Telemetrie, QO-100- und
+  USB-Code. Signalwerk hat dafür eigene Module, deshalb ein schlanker Kern mit demselben Signalweg
+  (Mischen → Halbieren → Umtasten → Kanalfilter → Demodulator). Die Rauschsperre arbeitet mit einer Schwelle in dBFS statt
+  OnAirs automatischer Rauschschätzung; Stereo-UKW gibt es noch nicht (WFM ist mono).
+- **Takt-Ausgleich:** der Stick hat seinen eigenen Quarz. Das RTL-SDR-Modul hält seinen Puffer bei etwa 40 ms, indem es je Block
+  ein paar Abtastwerte mehr oder weniger nimmt; der Empfänger gleicht den Rest über den Umtaster aus (höchstens 0,1 %, mit
+  Totband, damit die Tonhöhe nicht schwankt).
+- **RTL-SDR:** OnAir lädt `rtlsdr.dll` zur Laufzeit. Signalwerk baut den Treiber von RTL-SDR Blog (mit V4-Unterstützung) samt
+  libusb fest ein. Einzige Änderung am Treiber: `min()` wird auch definiert, wenn `windows.h` mit `NOMINMAX` eingebunden ist.
+
+Gemessen in `tests/test_receiver.cpp` mit dem IQ-Testsignal bei 240 kS/s, 1,024 und 2,048 MS/s: AM-Töne im erwarteten
+Verhältnis (1 kHz : 400 Hz = 0,67 : 0,33), USB- und LSB-Zweiton je 0,50, CW-Ton 700 Hz, NFM und WFM 1 kHz zu 100 % des Tons,
+Klick im Spektrum-Explorer stimmt den Empfänger um, keine Aussetzer bei ±12 % schwankenden Blockgrößen.

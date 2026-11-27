@@ -3,6 +3,7 @@
 // with the test signal in place of the audio input, so boxes, levels and the spectrum show real values.
 // Usage: signalwerk_preview out.png [width height [selected-module-type]]
 #include "core/rack.h"
+#include "modules/modules.h"
 #include "ui/rack_ui.h"
 #include "ui/widgets.h"
 #include "imgui.h"
@@ -124,6 +125,24 @@ int main(int argc, char** argv) {
         for (sw::Module* m : rack.modules()) { if (std::string(m->typeId()) == "control") ctl = m; if (std::string(m->typeId()) == "speaker") spk = m; }
         sw::Module* lm = rack.add("level_meter", 520, 330);
         if (ctl && spk && lm) { rack.connect(ctl->id, 0, lm->id, 0, nullptr); spk->y = 50; }
+    }
+    // stage 3: an IQ chain (test band -> noise blanker -> explorer -> receiver -> filters -> speaker)
+    if (argc > 5 && std::string(argv[5]).rfind("iq", 0) == 0) {
+        rack.clear();
+        sw::Module* src = rack.add("iq_test", 30, 50);
+        sw::Module* nb = rack.add("iq_nb", 30, 230);
+        sw::Module* ex = rack.add("iq_explorer", 275, 50);
+        sw::Module* rx = rack.add("receiver", 520, 50);
+        sw::Module* cl = rack.add("cleanup", 520, 230);
+        sw::Module* sp = rack.add("speaker", 765, 50);
+        rack.connect(src->id, 0, nb->id, 0, nullptr);
+        rack.connect(nb->id, 0, ex->id, 0, nullptr);
+        rack.connect(ex->id, 0, rx->id, 0, nullptr);
+        rack.connect(rx->id, 0, cl->id, 0, nullptr);
+        rack.connect(cl->id, 0, sp->id, 0, nullptr);
+        sw::receiverSetForTest(rx, 1, 7.1e6 - 20000);
+        sw::explorerClick(ex, 7.1e6 + 50000);
+        if (std::string(argv[5]) == "iqbig") for (auto& f : ex->fields()) if (f.key == "grosses_fenster") f.set("1");
     }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < 400; i++) rack.processBlock();   // 4 s of signal

@@ -27,6 +27,8 @@ jobs:
           Copy-Item README.md, CHANGES.md, LICENSE paket/Signalwerk/
           Copy-Item third_party/rnnoise/COPYING paket/Signalwerk/Lizenzen/RNNoise-BSD.txt
           Copy-Item third_party/imgui/LICENSE.txt paket/Signalwerk/Lizenzen/DearImGui-MIT.txt
+          Copy-Item third_party/rtl-sdr-blog/COPYING paket/Signalwerk/Lizenzen/rtl-sdr-blog-GPL2.txt
+          Copy-Item third_party/libusb/COPYING paket/Signalwerk/Lizenzen/libusb-LGPL21.txt
           Copy-Item third_party/fonts/OFL-1.1.txt paket/Signalwerk/Lizenzen/Schriften-OFL.txt
           Compress-Archive -Path paket/Signalwerk -DestinationPath Signalwerk-Windows.zip -Force
       - name: Als Build-Ergebnis ablegen

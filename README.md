@@ -3,18 +3,23 @@
 Ein Funk-Baukasten für Windows: Bausteine (Module) aus [OnAir](https://github.com/adswill/OnAir) werden in einem „Rack“ eingesetzt
 und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Filterkette → Lautsprecher.
 
-**Stand: Stufe 2** – Rack mit Filtern und Audio-Werkzeugen. RTL-SDR, weitere Werkzeuge, MIDI und Decoder folgen (siehe Strategiepapier).
+**Stand: Stufe 3** – Rack mit Filtern, Audio-Werkzeugen und RTL-SDR-Empfang. SDR-Werkzeuge, MIDI und Decoder folgen (siehe Strategiepapier).
 
 ## Module
 
 | Modul | Art | Was es macht |
 |---|---|---|
+| RTL-SDR-Stick | Quelle (IQ) | RTL-SDR Blog V3 und V4, Nooelec NESDR SMArt v5 u. a.: Frequenz, Bandsprung, Abtastrate, Verstärkung, Kurzwelle (V4: Aufwärtsmischer, V3/v5: Direktabtastung unter 24 MHz), ppm, Bias-T |
+| IQ-Testsignal | Quelle (IQ) | Ein IQ-Band mit AM-, USB-, CW- und NFM-Sender, Rauschen und auf Wunsch Zündfunken – zum Üben ohne Stick |
 | Audioeingang | Quelle | Ton von Line-In (KW-Radio), Mikrofon, USB-Soundkarte, virtuellem Audiokabel |
 | Ton abgreifen | Quelle | Nimmt auf, was ein Ausgabegerät abspielt (Windows-Loopback) – z. B. das SDR-Programm auf HDMI oder Headset |
 | Testsignal | Quelle | Sinus, Zweiton, Wobbelton, Rauschen oder sprachähnlicher Ton mit Pfeifton und Brummen |
 | Datei abspielen | Quelle | WAV, FLAC oder MP3 (auf 48 kHz umgerechnet), mit Position, Endlos und Pegel |
+| Störaustaster | Signalbearbeitung (IQ) | Blendet Störspitzen im ganzen IQ-Band aus (aus OnAir) |
+| Allgemeiner Empfänger | Signalbearbeitung (IQ → Ton) | AM mit dem AM-Prozessor (Synchrondemodulator, Seitenbandwahl, Rauschminderung, Kerben), USB, LSB, CW, NFM, WFM; Breite, AGC, Rauschsperre, Störaustaster (aus OnAir) |
 | Klangbereinigung | Signalbearbeitung | Rauschminderung, KI-Rauschentferner, Pfeiftöne, Sprach-EQ, De-Esser, Rauschsperre, Pegelausgleich |
 | Filterkette | Signalbearbeitung | Hoch-/Tiefpass, Kerbe, Equalizer, De-Emphasis, AGC, Klarifier, Squelch mit CTCSS/DCS |
+| Spektrum-Explorer | Werkzeug (IQ) | Spektrum und Wasserfall des IQ-Bands mit den Kanälen der Empfänger; Klick stimmt ab, Mausrad zoomt, rechte Maustaste verschiebt; großes eigenes Fenster |
 | Spektrum und Wasserfall | Werkzeug | Spektrum und Wasserfall des Tons, im Modul und groß im Inspektor |
 | Pegelmesser | Werkzeug | Spitze, RMS, Crest-Faktor, Übersteuerung, Gleichanteil je Kanal |
 | CW-Tastqualität | Werkzeug | Tempo (WpM), Strich/Punkt, Pausen, Gewicht, Flanken, Chirp einer CW-Aussendung (aus OnAir) |
@@ -34,6 +39,21 @@ Filter und Messgeräte stammen aus OnAir, mit Fehlerbehebungen (siehe [CHANGES.m
 3. Beim ersten Start ist die Standardkette geladen: Audioeingang → Klangbereinigung → Filterkette → Lautsprecher, dazu ein Spektrum.
 4. Auf **Audioeingang** klicken und rechts den Eingang wählen (z. B. Line-In mit dem KW-Radio), auf **Lautsprecher** klicken und den Ausgang wählen.
 5. Oben rechts **Start**.
+
+## RTL-SDR-Stick einrichten (einmalig)
+
+Windows braucht für den Stick den WinUSB-Treiber; der RTL-SDR-Treiber selbst ist in Signalwerk eingebaut (keine `rtlsdr.dll` nötig).
+
+1. Stick einstecken, [Zadig](https://zadig.akeo.ie) herunterladen und starten.
+2. Menü „Options“ → „List All Devices“ anhaken.
+3. In der Liste „Bulk-In, Interface (Interface 0)“ wählen (bei manchen Sticks „RTL2838UHIDIR“ oder „Blog V4“) – **nicht** ein anderes USB-Gerät.
+4. Rechts „WinUSB“ wählen und „Replace Driver“ (bzw. „Install Driver“) drücken.
+
+Danach in Signalwerk: „+ Modul“ → **RTL-SDR-Stick**, dahinter **Spektrum-Explorer**, **Allgemeiner Empfänger** und **Lautsprecher**,
+verkabeln, Start. Im Explorer auf einen Sender klicken – der Empfänger springt hin. Kurzwelle: V4 einfach die Frequenz eingeben;
+V3 und NESDR v5 schalten unter 24 MHz von selbst auf Direktabtastung (Q-Zweig).
+
+Hat ein anderes SDR-Programm den Stick offen, kann Signalwerk ihn nicht öffnen – das andere Programm vorher schließen.
 
 ## Bedienung
 
@@ -62,15 +82,17 @@ GitHub Actions baut bei jeder Änderung unter Windows und Linux und veröffentli
 
 ## Aufbau
 
-- `lib/` – Signalverarbeitung aus OnAir (Filter; Messgeräte in `lib/src/x40`)
+- `lib/` – Signalverarbeitung aus OnAir (Filter, AM-Prozessor, IQ-Bausteine; Messgeräte in `lib/src/x40`)
+- `third_party/rtl-sdr-blog`, `third_party/libusb` – RTL-SDR-Blog-Treiber und libusb, fest eingebaut
 - `app/core/` – Rack (Module, Kabel, Verarbeitungs-Thread, Ketten-Dateien), Audiogeräte
 - `app/modules/` – die Module; `registry.cpp` listet sie
 - `app/ui/` – Oberfläche (Dear ImGui): Arbeitsfläche, Inspektor, Bedienelemente
 - `tools/preview.cpp` – zeichnet die Oberfläche ohne Bildschirm als PNG
-- `tests/` – Tests der Filter und des Racks
+- `tests/` – Tests der Filter, des Racks, der Werkzeuge und des Empfängers
 
 ## Lizenz
 
 GPL-3.0-or-later (wie OnAir), siehe [LICENSE](LICENSE). Module und Signalverarbeitung stammen aus OnAir: https://github.com/adswill/OnAir.
+Der RTL-SDR-Blog-Treiber steht unter GPL-2.0-or-later, libusb unter LGPL-2.1-or-later (Quelltext liegt in `third_party/` bei),
 RNNoise steht unter BSD-3-Clause, Dear ImGui unter MIT, miniaudio unter MIT-0 / Public Domain, die Schriften Inter und JetBrains Mono
 unter der SIL Open Font License 1.1.
