@@ -2,6 +2,7 @@
 // Signalwerk module: test signal generator, to try a chain without a radio (a tool and a source).
 #include "modules.h"
 #include "ui/widgets.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
