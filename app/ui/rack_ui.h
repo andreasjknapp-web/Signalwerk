@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Signalwerk: the main window: top bar, the canvas with module boxes and cables, and the inspector with the selected module's settings.
+#pragma once
+#include "core/rack.h"
+#include "widgets.h"
+#include <map>
+#include <string>
+#include <vector>
+
+namespace sw {
+
+struct AppSettings {
+    int bufferMs = 40;
+    bool autoStart = false;
+    std::string chainName = "Meine Kette";
+    int winW = 1440, winH = 900;
+};
+
+std::string appDataDir();                       // %APPDATA%\Signalwerk or ~/.config/signalwerk
+std::string chainsDir();                        // <appdata>/Ketten
+bool loadAppSettings(AppSettings& s);
+bool saveAppSettings(const AppSettings& s);
+std::vector<std::string> listChains();          // names of the saved chains (without .swk)
+
+class RackUi {
+public:
+    RackUi(Rack& rack, AppSettings& settings);
+    void draw();
+    void autosave(double now);                  // saves the working chain a few seconds after a change
+    void saveOnExit();
+    void startRack();
+    int selected = 0;                           // module id shown in the inspector
+    std::string message;                        // short notice at the bottom (cable refused, chain saved, ...)
+    double messageTime = -100.0;
+
+private:
+    void topBar();
+    void canvas(float w, float h);
+    void inspector(float w, float h);
+    void addMenu();
+    void notify(const std::string& m);
+
+    Rack& rack_;
+    AppSettings& s_;
+    ImVec2 pan_{0, 0};
+    // cable being dragged: from an output (module, port)
+    bool dragging_ = false;
+    int dragModule_ = 0, dragPort_ = 0;
+    struct PortPos { ImVec2 p; PortType type; };
+    std::map<std::pair<int, int>, PortPos> inPos_, outPos_;
+    double lastChange_ = -1.0;
+    char nameBuf_[128] = {};
+    char renameBuf_[128] = {};
+    int renameId_ = 0;
+};
+
+}  // namespace sw

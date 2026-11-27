@@ -1,0 +1,76 @@
+cmake_minimum_required(VERSION 3.20)
+project(Signalwerk LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+if(MSVC)
+  add_compile_definitions(_USE_MATH_DEFINES NOMINMAX)
+  add_compile_options(/utf-8)
+  # static C/C++ runtime: Signalwerk.exe runs without the Visual C++ redistributable
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+# ---------------------------------------------------------------- libraries
+# RNNoise (BSD-3-Clause, Xiph.Org / Mozilla), vendored as in OnAir
+add_library(rnnoise STATIC
+  third_party/rnnoise/src/denoise.c third_party/rnnoise/src/rnn.c third_party/rnnoise/src/rnn_data.c
+  third_party/rnnoise/src/pitch.c third_party/rnnoise/src/kiss_fft.c third_party/rnnoise/src/celt_lpc.c)
+target_include_directories(rnnoise PUBLIC third_party/rnnoise/include PRIVATE third_party/rnnoise/src)
+if(NOT MSVC)
+  target_link_libraries(rnnoise PUBLIC m)
+endif()
+
+# the signal processing taken from OnAir (filters so far; receivers and decoders follow)
+add_library(swdsp STATIC
+  lib/src/audio_cleanup.cpp lib/src/audio_control.cpp lib/src/neural_nr.cpp lib/src/am_proc.cpp
+  lib/src/tones_proto.cpp lib/src/noise_blanker.cpp lib/src/dsp_compat.cpp)
+target_include_directories(swdsp PUBLIC lib/include)
+target_link_libraries(swdsp PUBLIC rnnoise)
+
+include(cmake/embed.cmake)
+set(GEN ${CMAKE_BINARY_DIR}/generated)
+file(MAKE_DIRECTORY ${GEN})
+filter_embed_fonts(${GEN})
+
+add_library(imgui STATIC
+  third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp)
+target_include_directories(imgui PUBLIC third_party/imgui third_party/imgui/backends)
+
+# ---------------------------------------------------------------- the rack, the modules, the UI
+file(GLOB SW_MODULES CONFIGURE_DEPENDS app/modules/*.cpp)
+add_library(swapp STATIC
+  app/core/rack.cpp app/core/devices.cpp app/core/miniaudio_impl.c
+  ${SW_MODULES}
+  app/ui/widgets.cpp app/ui/rack_ui.cpp
+  ${GEN}/fonts_embedded.cpp)
+target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
+target_link_libraries(swapp PUBLIC swdsp imgui)
+if(WIN32)
+  target_link_libraries(swapp PUBLIC winmm)
+else()
+  find_package(Threads REQUIRED)
+  target_link_libraries(swapp PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+
+if(WIN32)
+  add_executable(Signalwerk WIN32 app/main_win32.cpp app/signalwerk.rc
+    third_party/imgui/backends/imgui_impl_win32.cpp third_party/imgui/backends/imgui_impl_dx11.cpp)
+  target_link_libraries(Signalwerk PRIVATE swapp d3d11 dxgi d3dcompiler dwmapi)
+else()
+  add_executable(signalwerk_preview tools/preview.cpp)
+  target_include_directories(signalwerk_preview PRIVATE third_party/stb)
+  target_link_libraries(signalwerk_preview PRIVATE swapp)
+endif()
+
+# ---------------------------------------------------------------- tests
+enable_testing()
+file(GLOB SW_TESTS CONFIGURE_DEPENDS tests/test_*.cpp)
+foreach(t ${SW_TESTS})
+  get_filename_component(name ${t} NAME_WE)
+  add_executable(${name} ${t})
+  target_link_libraries(${name} PRIVATE swapp)
+  add_test(NAME ${name} COMMAND ${name})
+endforeach()

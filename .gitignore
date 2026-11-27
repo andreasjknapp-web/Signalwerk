@@ -1,0 +1,5 @@
+build/
+scratch/
+/tmp/
+*.user
+.vs/

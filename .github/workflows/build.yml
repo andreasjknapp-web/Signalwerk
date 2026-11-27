@@ -1,0 +1,55 @@
+name: Bauen und testen
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Konfigurieren
+        run: cmake -S . -B build -A x64
+      - name: Bauen
+        run: cmake --build build --config Release --parallel
+      - name: Testen
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Paket packen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path paket/Signalwerk/Lizenzen | Out-Null
+          Copy-Item build/Release/Signalwerk.exe paket/Signalwerk/
+          Copy-Item README.md, CHANGES.md, LICENSE paket/Signalwerk/
+          Copy-Item third_party/rnnoise/COPYING paket/Signalwerk/Lizenzen/RNNoise-BSD.txt
+          Copy-Item third_party/imgui/LICENSE.txt paket/Signalwerk/Lizenzen/DearImGui-MIT.txt
+          Copy-Item third_party/fonts/OFL-1.1.txt paket/Signalwerk/Lizenzen/Schriften-OFL.txt
+          Compress-Archive -Path paket/Signalwerk -DestinationPath Signalwerk-Windows.zip -Force
+      - name: Als Build-Ergebnis ablegen
+        uses: actions/upload-artifact@v4
+        with:
+          name: Signalwerk-Windows
+          path: paket/Signalwerk
+      - name: Als Vorabversion veröffentlichen
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete aktuell --yes --cleanup-tag || true
+          gh release create aktuell Signalwerk-Windows.zip --prerelease --target "${GITHUB_SHA}" \
+            --title "Signalwerk – aktueller Stand" \
+            --notes "Wird bei jeder Änderung automatisch neu gebaut. ZIP herunterladen, entpacken, Signalwerk.exe starten. Stand: ${GITHUB_SHA::7}"
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Bauen und testen
+        run: |
+          cmake -S . -B build
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
