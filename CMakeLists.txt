@@ -26,8 +26,9 @@ endif()
 # the signal processing taken from OnAir (filters so far; receivers and decoders follow)
 add_library(swdsp STATIC
   lib/src/audio_cleanup.cpp lib/src/audio_control.cpp lib/src/neural_nr.cpp lib/src/am_proc.cpp
-  lib/src/tones_proto.cpp lib/src/noise_blanker.cpp lib/src/dsp_compat.cpp)
-target_include_directories(swdsp PUBLIC lib/include)
+  lib/src/tones_proto.cpp lib/src/noise_blanker.cpp lib/src/dsp_compat.cpp
+  lib/src/x40/x40_cwkeying.cpp lib/src/x40/x40_fskan.cpp lib/src/x40/x40_afsk.cpp)
+target_include_directories(swdsp PUBLIC lib/include lib/src/x40)
 target_link_libraries(swdsp PUBLIC rnnoise)
 
 include(cmake/embed.cmake)
@@ -58,7 +59,7 @@ endif()
 if(WIN32)
   add_executable(Signalwerk WIN32 app/main_win32.cpp app/signalwerk.rc
     third_party/imgui/backends/imgui_impl_win32.cpp third_party/imgui/backends/imgui_impl_dx11.cpp)
-  target_link_libraries(Signalwerk PRIVATE swapp d3d11 dxgi d3dcompiler dwmapi)
+  target_link_libraries(Signalwerk PRIVATE swapp d3d11 dxgi d3dcompiler dwmapi comdlg32 shell32)
 else()
   add_executable(signalwerk_preview tools/preview.cpp)
   target_include_directories(signalwerk_preview PRIVATE third_party/stb)

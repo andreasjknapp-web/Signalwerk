@@ -39,3 +39,26 @@ Die Messwerte stammen aus `tests/test_filter_fixes.cpp`, einmal gegen den Origin
 - Warnung bei Rückkopplung (Ton abgreifen und Lautsprecher auf demselben Gerät).
 - Bekannte Grenze: Taktunterschiede zwischen Geräten werden durch gelegentliches Verwerfen bzw. Nachfüllen ausgeglichen (hörbar als kurzer
   Aussetzer); eine Abtastratenanpassung folgt.
+
+## Signalwerk Stufe 2: Audio-Werkzeuge
+
+Aus OnAir übernommen (Werkzeug-Familie „x40“), auf Ton aus einem Empfänger angepasst und geprüft:
+
+| Messgerät | Fehler in OnAir | Behebung | Test |
+|---|---|---|---|
+| CW-Tastqualität | Zeichen- und Wortpause wurden nie berechnet: die vier Zuweisungen standen am Ende eines Kommentars und wurden nie ausgeführt – die Anzeige zeigte immer „-“ | Zuweisungen in eine eigene Zeile | PARIS mit 20 WpM: 20,0 WpM, Strich 3,10, Zeichenpause 3,2, Wortpause 7,4 |
+| FSK-Analyse | Die Schrittrate wurde oft als Vielfaches erkannt: die stärkste Linie des quadrierten Signals ist oft eine Oberwelle, und ein Vielfaches tastet die Stufen genauso sauber ab. RTTY 45,45 Bd las 590,8 Bd, 50 Bd las 650 Bd | Schrittrate aus den Übergängen selbst (Impulsfolge: Linien bei allen Vielfachen, keine bei Bruchteilen; die unterste starke Linie ist die Rate) | 45,45 / 50 / 100 / 300 Bd richtig, Shift 170 / 450 / 850 / 200 Hz richtig |
+| AFSK-Analyse | Der Space-Ton las etwa 2 % zu hoch (2242 Hz statt 2200): das 70. Perzentil der Periodenlängen enthält bei 1200 Bd Mischperioden an Tonwechseln | Nur Perioden innerhalb gleichbleibender Abschnitte (beide Nachbarn innerhalb 2 %), davon der Median | Mark 1196 Hz, Space 2203 Hz |
+
+Weitere Anpassungen der Messgeräte:
+- Anzeigen auf Deutsch.
+- FSK-Analyse: kleinste Schrittrate und Blocklänge einstellbar (OnAir: 100 Bd, 2 s; Signalwerk für Ton: 30 Bd, 8 s), damit RTTY mit 45 Bd erkannt wird.
+- AFSK-Analyse: Audio-Modus – nimmt den Ton direkt statt FM-demoduliertes Rohsignal; statt Hub (kHz) wird der Spitzenpegel (dBFS) angezeigt.
+- CW und FSK bekommen das analytische Signal des Tons (Hilbert-Filter, 383 Werte), um die Mittenfrequenz nach 0 Hz verschoben.
+- Zwei überflüssige Zeilen in der AFSK-Analyse entfernt (eine nie benutzte Spektrumkopie und eine leere Schleife).
+- Die Messungen laufen im Verarbeitungs-Thread; die Anzeige liest alle 0,25 s einen Schnappschuss (OnAir las die Werte direkt).
+
+Eigene Werkzeuge: Spektrum mit Wasserfall, Pegelmesser, Aufnahme (WAV, eigener Schreib-Thread), Datei abspielen (WAV/FLAC/MP3 über
+miniaudio, eigener Lese-Thread). Werkzeuge reichen den Ton jetzt unverändert weiter.
+
+Oberfläche: lange Modulnamen und Zustandszeilen werden sauber gekürzt (vorher konnte die Kürzung ein Umlaut-Zeichen zerschneiden).

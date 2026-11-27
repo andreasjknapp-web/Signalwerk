@@ -333,13 +333,21 @@ void RackUi::canvas(float w, float h) {
             ImGui::EndPopup();
         }
         ImGui::PushFont(fonts().bold, 0.f);
-        dl->AddText(ImVec2(a.x + 14 * dpi, a.y + 9 * dpi), m->bypass.load() ? col::faint : col::text, m->title.c_str());
+        {
+            std::string t = m->title;
+            const float maxW = boxW - (m->canBypass() ? 70.f : 24.f) * dpi;
+            while (t.size() > 4 && ImGui::CalcTextSize(t.c_str()).x > maxW) { t.pop_back(); while (!t.empty() && ((unsigned char)t.back() & 0xC0) == 0x80) t.pop_back(); }
+            if (t.size() < m->title.size()) t += "…";
+            dl->AddText(ImVec2(a.x + 14 * dpi, a.y + 9 * dpi), m->bypass.load() ? col::faint : col::text, t.c_str());
+        }
         ImGui::PopFont();
         std::string st = m->bypass.load() ? "umgangen" : m->status();
         if (!st.empty()) {
             ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.87f);
             const float maxW = boxW - 24 * dpi;
-            while (st.size() > 4 && ImGui::CalcTextSize(st.c_str()).x > maxW) st = st.substr(0, st.size() - 4) + "…";
+            bool cut = false;
+            while (st.size() > 4 && ImGui::CalcTextSize((st + (cut ? "…" : "")).c_str()).x > maxW) { st.pop_back(); while (!st.empty() && ((unsigned char)st.back() & 0xC0) == 0x80) st.pop_back(); cut = true; }
+            if (cut) st += "…";
             dl->AddText(ImVec2(a.x + 14 * dpi, a.y + 30 * dpi), problem ? col::bad : col::dim, st.c_str());
             ImGui::PopFont();
         }

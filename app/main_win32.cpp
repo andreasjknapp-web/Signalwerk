@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Signalwerk: the Windows program. A Win32 window with Direct3D 11, Dear ImGui on top (based on Dear ImGui's example_win32_directx11, MIT).
+#include <windows.h>
+#include <algorithm>
 #include "core/devices.h"
 #include "core/rack.h"
 #include "ui/rack_ui.h"
 #include "ui/widgets.h"
+#include "modules/modules.h"
+#include <commdlg.h>
+#include <shellapi.h>
+#include <string>
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 #include <d3d11.h>
 #include <dwmapi.h>
-#include <windows.h>
 
 static ID3D11Device* g_dev = nullptr;
 static ID3D11DeviceContext* g_ctx = nullptr;
@@ -52,6 +57,34 @@ static void cleanupDevice() {
     if (g_dev) { g_dev->Release(); g_dev = nullptr; }
 }
 
+static HWND g_hwnd = nullptr;
+static std::string toUtf8(const std::wstring& w) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)std::max(0, n - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, s.data(), n, nullptr, nullptr);
+    return s;
+}
+static std::wstring toWide(const std::string& s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w((size_t)std::max(0, n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    return w;
+}
+// the file dialogs the modules ask for (sw::gFileDialog, sw::gOpenFolder)
+static std::string openFileDialog(const char* title) {
+    wchar_t file[4096] = L"";
+    const std::wstring t = toWide(title);
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o; o.hwndOwner = g_hwnd; o.lpstrFile = file; o.nMaxFile = 4096; o.lpstrTitle = t.c_str();
+    o.lpstrFilter = L"Audiodateien (WAV, FLAC, MP3)\0*.wav;*.flac;*.mp3\0Alle Dateien\0*.*\0";
+    o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    return GetOpenFileNameW(&o) ? toUtf8(file) : std::string();
+}
+static void openFolder(const std::string& folder) {
+    CreateDirectoryW(toWide(folder).c_str(), nullptr);
+    ShellExecuteW(nullptr, L"open", toWide(folder).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 static LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -88,6 +121,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     RegisterClassExW(&wc);
     g_winW = settings.winW; g_winH = settings.winH;
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"Signalwerk", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, g_winW, g_winH, nullptr, nullptr, inst, nullptr);
+    g_hwnd = hwnd;
+    sw::gFileDialog = openFileDialog;
+    sw::gOpenFolder = openFolder;
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     if (!createDevice(hwnd)) {

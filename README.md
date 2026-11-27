@@ -3,7 +3,7 @@
 Ein Funk-Baukasten für Windows: Bausteine (Module) aus [OnAir](https://github.com/adswill/OnAir) werden in einem „Rack“ eingesetzt
 und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Filterkette → Lautsprecher.
 
-**Stand: Stufe 1** – Rack-Grundgerüst mit den ersten Modulen. Werkzeuge, RTL-SDR, MIDI und Decoder folgen (siehe Strategiepapier).
+**Stand: Stufe 2** – Rack mit Filtern und Audio-Werkzeugen. RTL-SDR, weitere Werkzeuge, MIDI und Decoder folgen (siehe Strategiepapier).
 
 ## Module
 
@@ -12,12 +12,20 @@ und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Fi
 | Audioeingang | Quelle | Ton von Line-In (KW-Radio), Mikrofon, USB-Soundkarte, virtuellem Audiokabel |
 | Ton abgreifen | Quelle | Nimmt auf, was ein Ausgabegerät abspielt (Windows-Loopback) – z. B. das SDR-Programm auf HDMI oder Headset |
 | Testsignal | Quelle | Sinus, Zweiton, Wobbelton, Rauschen oder sprachähnlicher Ton mit Pfeifton und Brummen |
+| Datei abspielen | Quelle | WAV, FLAC oder MP3 (auf 48 kHz umgerechnet), mit Position, Endlos und Pegel |
 | Klangbereinigung | Signalbearbeitung | Rauschminderung, KI-Rauschentferner, Pfeiftöne, Sprach-EQ, De-Esser, Rauschsperre, Pegelausgleich |
 | Filterkette | Signalbearbeitung | Hoch-/Tiefpass, Kerbe, Equalizer, De-Emphasis, AGC, Klarifier, Squelch mit CTCSS/DCS |
-| Spektrum | Werkzeug | Spektrum des Tons, im Modul und groß im Inspektor |
+| Spektrum und Wasserfall | Werkzeug | Spektrum und Wasserfall des Tons, im Modul und groß im Inspektor |
+| Pegelmesser | Werkzeug | Spitze, RMS, Crest-Faktor, Übersteuerung, Gleichanteil je Kanal |
+| CW-Tastqualität | Werkzeug | Tempo (WpM), Strich/Punkt, Pausen, Gewicht, Flanken, Chirp einer CW-Aussendung (aus OnAir) |
+| FSK-Analyse | Werkzeug | Schrittrate, Shift, Stufen, Modulationsindex – z. B. RTTY 45,45 Bd / 170 Hz (aus OnAir) |
+| AFSK-Analyse | Werkzeug | Mark-/Space-Ton, Twist und Pegel von 1200-Baud-Packet (APRS) im FM-Ton (aus OnAir) |
 | Lautsprecher | Ziel | Ausgabe auf Lautsprecher oder Kopfhörer, mit Lautstärke und Stummschaltung |
+| Aufnahme | Ziel | WAV-Datei (16 Bit oder 32 Bit Gleitkomma, Stereo oder Mono) in `Musik\Signalwerk` |
 
-Die Filter stammen aus OnAir, mit sechs Fehlerbehebungen (siehe [CHANGES.md](CHANGES.md)).
+Werkzeuge und die Aufnahme reichen den Ton unverändert weiter – man kann sie an jeder Stelle der Kette einhängen.
+
+Filter und Messgeräte stammen aus OnAir, mit Fehlerbehebungen (siehe [CHANGES.md](CHANGES.md)).
 
 ## Herunterladen und starten
 
@@ -54,7 +62,7 @@ GitHub Actions baut bei jeder Änderung unter Windows und Linux und veröffentli
 
 ## Aufbau
 
-- `lib/` – Signalverarbeitung aus OnAir (bisher die Filter)
+- `lib/` – Signalverarbeitung aus OnAir (Filter; Messgeräte in `lib/src/x40`)
 - `app/core/` – Rack (Module, Kabel, Verarbeitungs-Thread, Ketten-Dateien), Audiogeräte
 - `app/modules/` – die Module; `registry.cpp` listet sie
 - `app/ui/` – Oberfläche (Dear ImGui): Arbeitsfläche, Inspektor, Bedienelemente

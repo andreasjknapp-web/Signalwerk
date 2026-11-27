@@ -118,10 +118,17 @@ int main(int argc, char** argv) {
         for (const auto& c : rack.cables()) if (c.fromModule == in->id) rack.connect(gen->id, 0, c.toModule, c.toPort, nullptr);
         gen->x = in->x; gen->y = in->y + 150;
     }
+    // stage 2: a level meter between the filters and the speaker
+    {
+        sw::Module *ctl = nullptr, *spk = nullptr;
+        for (sw::Module* m : rack.modules()) { if (std::string(m->typeId()) == "control") ctl = m; if (std::string(m->typeId()) == "speaker") spk = m; }
+        sw::Module* lm = rack.add("level_meter", 520, 330);
+        if (ctl && spk && lm) { rack.connect(ctl->id, 0, lm->id, 0, nullptr); spk->y = 50; }
+    }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < 400; i++) rack.processBlock();   // 4 s of signal
 
-    for (int f = 0; f < 6; f++) {
+    for (int f = 0; f < 140; f++) {   // enough frames for a waterfall
         io.MousePos = ImVec2(-1, -1);
         ImGui::NewFrame();
         ui.draw();
