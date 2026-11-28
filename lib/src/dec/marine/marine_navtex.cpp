@@ -4,6 +4,7 @@
 
 #include "dect2/marine/marine_navtex.h"
 #include "dect2/common/diag.h"
+#include <bit>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -230,7 +231,7 @@ void NavtexDecoder::onChar(const Slot& s) {
     if (slots_.size() > 256) { slots_.pop_front(); slotBase_++; }
     const uint32_t bad = s.valid ? 0u : 1u;
     recentMask_ = ((recentMask_ << 1) | bad) & 0xFFFFFFu;
-    recent_ = __builtin_popcount(recentMask_);
+    recent_ = std::popcount((unsigned)recentMask_);
     if (s.valid) validChars_++; else badChars_++;
     // evidence for the DX/RX parity: the retransmission equals the character 5 places earlier
     const uint64_t k = slotNext_ - 1;
