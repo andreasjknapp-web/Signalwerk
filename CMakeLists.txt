@@ -63,6 +63,16 @@ else()
   target_compile_options(rtlsdr PRIVATE -w)
 endif()
 
+# Stage 6: the decoders taken over from OnAir (lib/src/dec), with stand-ins for what they call outside themselves (onair_stubs.cpp)
+file(GLOB_RECURSE SW_DEC_SRC CONFIGURE_DEPENDS lib/src/dec/*.cpp)
+add_library(swdec STATIC ${SW_DEC_SRC})
+target_include_directories(swdec PUBLIC lib/include PRIVATE third_party/imgui)
+target_link_libraries(swdec PUBLIC swdsp)
+if(MSVC)
+  target_compile_options(swdec PUBLIC /Zc:preprocessor)   # __VA_OPT__ in OnAir's diag.h
+  target_compile_options(swdec PRIVATE /wd4244 /wd4267 /wd4305 /wd4146)
+endif()
+
 include(cmake/embed.cmake)
 set(GEN ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GEN})
@@ -80,7 +90,7 @@ add_library(swapp STATIC
   app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp
   ${GEN}/fonts_embedded.cpp)
 target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
-target_link_libraries(swapp PUBLIC swdsp imgui rtlsdr)
+target_link_libraries(swapp PUBLIC swdec swdsp imgui rtlsdr)
 if(WIN32)
   target_link_libraries(swapp PUBLIC winmm)
 else()

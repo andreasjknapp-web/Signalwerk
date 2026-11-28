@@ -44,6 +44,18 @@ void workbenchShowTab(Module* m, int tab);   // 0 Messen, 1 Demodulieren, 2 Bits
 void workbenchSelect(Module* m, uint64_t t0, uint64_t t1, double f0, double f1);
 std::string workbenchMeasureText(Module* m, double* obw, double* baud);
 size_t workbenchDemodBits(Module* m, int kind, double baud, std::vector<uint8_t>* bits);
+// stage 6a: decoders for the sound of a short-wave receiver (decoders.cpp)
+Module* makeFax();
+Module* makeNavtex();
+Module* makeRtty();
+Module* makeKbd();
+Module* makePsk();
+Module* makeCwDecoder();
+std::string decoderText(Module* m);   // tests: the decoded text
+void rttyTestSet(Module* m, int baud, int shift, bool aut);
+void kbdTestSet(Module* m, int fam, int tonesIdx, int bwIdx, double centre);
+void navtexTestCentre(Module* m, double hz);
+bool faxTestImage(Module* m, int* state, int* lines, int* width);
 void addIqMeterTypes(std::vector<ModuleInfo>& v);   // the 22 IQ instruments and interference finders (iq_meters.cpp)
 std::string iqMeterHeadline(Module* m);
 std::vector<std::pair<std::string, std::string>> iqMeterFacts(Module* m);

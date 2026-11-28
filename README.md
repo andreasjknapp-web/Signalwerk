@@ -32,6 +32,21 @@ und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Fi
 | IQ-Aufnahme | Ziel (IQ) | Nimmt das IQ-Band auf: SigMF (cf32) oder IQ-WAV 16 Bit (SDR#-kompatibel), Frequenz und Rate im Namen, in `Dokumente\Signalwerk\IQ` |
 | Aufnahme | Ziel | WAV-Datei (16 Bit oder 32 Bit Gleitkomma, Stereo oder Mono) in `Musik\Signalwerk` |
 
+### Decoder für den Ton eines Kurzwellenempfängers (aus OnAir)
+
+Jeder Decoder hat einen Toneingang und reicht den Ton unverändert weiter (z. B. zum Lautsprecher). Der Empfänger – KW-Radio, ATS25 oder der
+Allgemeine Empfänger in USB – wird so abgestimmt, dass die Töne des Signals bei etwa 300–3000 Hz liegen. Jeder Decoder hat „Speichern“
+(Text in `Dokumente\Signalwerk\Decoder`), „Leeren“ und ein großes eigenes Fenster.
+
+| Decoder | Was er macht |
+|---|---|
+| Wetterfax | Wetterkarten (DWD Pinneberg 3855 / 7880 / 13882,5 kHz u. a.): Start-/Stoppton, Phasing, 60–240 U/min, IOC 576/288, Schräglauf automatisch; jedes fertige Bild als PNG in `Dokumente\Signalwerk\Wetterfax` |
+| NAVTEX | Seewetter und Warnungen auf 518 / 490 kHz (SITOR-B): Meldungen mit Kopf, Thema auf Deutsch und Fehlerquote; sucht die beiden Töne selbst, beide Polaritäten |
+| RTTY | 45,45 / 50 / 75 / 100 Baud, Shift 85–850 Hz, umgekehrt, automatische Suche (Amateurfunk, DWD-Wetter-RTTY) |
+| Olivia & Co. | Olivia, Contestia (Töne/Bandbreite einstellbar oder erkannt), MFSK, THOR, DominoEX, Hellschreiber (als Druckstreifen) |
+| PSK31 | BPSK31 bis 8PSK250: liest **alle** PSK-Signale im Ton gleichzeitig, eine Zeile je Signal; Klick zeigt den Text groß |
+| CW (Morse) | liest **alle** Morsesignale im Ton gleichzeitig, Tempo je Sender gelernt; auch mit schmalem CW-Filter |
+
 ### Messgeräte und Störungssuche für IQ (aus OnAir)
 
 Jedes ist ein eigenes Modul mit IQ-Eingang und -Ausgang; es reicht das IQ unverändert weiter und kann hinter einen Spektrum-Explorer

@@ -4,6 +4,10 @@
 // Usage: signalwerk_preview out.png [width height [selected-module-type]]
 #include "core/rack.h"
 #include "modules/modules.h"
+#include "dect2/marine/marine_fax.h"
+#include "dect2/psk/psk_gen.h"
+#include <functional>
+#include <random>
 #include "ui/rack_ui.h"
 #include "ui/widgets.h"
 #include "imgui.h"
@@ -172,6 +176,52 @@ int main(int argc, char** argv) {
         sw::workbenchDemodBits(w, 6, 1200, nullptr);
         if (argc > 7) sw::workbenchShowTab(w, std::atoi(argv[7]));
         for (auto& f : w->fields()) if (f.key == "fenster") f.set("1");
+    }
+    // stage 6a: decoders after a short-wave receiver; PSK31 (three signals) and a weather fax fed by hand
+    if (argc > 5 && std::string(argv[5]).rfind("decoders", 0) == 0) {
+        rack.clear();
+        sw::Module* ai = rack.add("audio_in", 30, 50);
+        sw::Module* ps = rack.add("psk", 275, 50);
+        sw::Module* cw = rack.add("cw_decoder", 275, 230);
+        sw::Module* fx = rack.add("fax", 520, 50);
+        sw::Module* nv = rack.add("navtex", 520, 230);
+        sw::Module* sp = rack.add("speaker", 765, 50);
+        rack.connect(ai->id, 0, ps->id, 0, nullptr);
+        rack.connect(ps->id, 0, cw->id, 0, nullptr);
+        rack.connect(ps->id, 0, fx->id, 0, nullptr);
+        rack.connect(fx->id, 0, nv->id, 0, nullptr);
+        rack.connect(ps->id, 0, sp->id, 0, nullptr);
+        auto feed = [](sw::Module* m, double sec, const std::function<void(float*, int)>& gen) {
+            sw::Signal in, out;
+            in.audio.assign((size_t)sw::kBlock * 2, 0.f); out.audio.assign((size_t)sw::kBlock * 2, 0.f); in.silent = false;
+            float b[sw::kBlock];
+            for (int k = 0; k < (int)(sec * 100); k++) {
+                gen(b, sw::kBlock);
+                for (int i = 0; i < sw::kBlock; i++) in.audio[(size_t)(2 * i)] = in.audio[(size_t)(2 * i + 1)] = b[i];
+                const sw::Signal* ins[1] = {&in};
+                m->process(ins, &out);
+            }
+        };
+        {
+            dect2::PskGenConfig c;
+            c.rate = 48000; c.noiseSigma = 0.01;
+            const char* txt[3] = {"CQ CQ DE DL1AAA DL1AAA PSE K\n", "OE2BBB DE DK5XX GM OM TNX FER CALL UR RST 599 NAME ANDI QTH BADEN\n", "CQ DX DE F4CCC F4CCC K\n"};
+            const double hz[3] = {820, 1240, 1710};
+            for (int i = 0; i < 3; i++) { dect2::PskGenSignal g; g.offsetHz = hz[i]; g.text = txt[i]; g.snrDb = 16 + 3 * i; c.signals.push_back(g); }
+            dect2::PskGenerator gen(c);
+            std::vector<sw::cf32> iq(sw::kBlock);
+            feed(ps, 40, [&](float* o, int n) { gen.generate(iq.data(), (size_t)n); for (int i = 0; i < n; i++) o[i] = iq[(size_t)i].real(); });
+            sw::decoderText(ps);
+        }
+        for (auto& f : fx->fields()) if (f.key == "speichern") f.set("0");   // the preview writes no pictures
+        {
+            dect2::FaxAudioSource src(48000.0, 576, 120, 240, 9);
+            src.setTiming(5, 10, 5, 2);
+            std::mt19937 rng(4);
+            std::normal_distribution<float> nz(0.f, 0.02f);
+            feed(fx, 150, [&](float* o, int n) { src.generate(o, (size_t)n); for (int i = 0; i < n; i++) o[i] += nz(rng); });
+        }
+        if (std::string(argv[5]) == "decodersbig") for (auto& f : fx->fields()) if (f.key == "grosses_fenster") f.set("1");
     }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal

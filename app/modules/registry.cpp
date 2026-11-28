@@ -26,6 +26,12 @@ const std::vector<ModuleInfo>& moduleTypes() {
         {"cw_keying", "CW-Tastqualität", "Messgeräte", "Tempo, Strich/Punkt-Verhältnis, Pausen, Gewicht, Flanken und Chirp einer CW-Aussendung (aus OnAir).", makeCwKeying},
         {"fsk_analysis", "FSK-Analyse", "Messgeräte", "Schrittrate, Shift, Stufen und Modulationsindex einer FSK-Aussendung im Ton, z. B. RTTY (aus OnAir).", makeFskAnalysis},
         {"afsk_analysis", "AFSK-Analyse", "Messgeräte", "Mark-/Space-Ton, Twist und Pegel von 1200-Baud-Packet (APRS) im FM-Ton (aus OnAir).", makeAfskAnalysis},
+            {"fax", "Wetterfax", "Decoder", "Wetterkarten von der Kurzwelle (DWD Pinneberg u. a.): Start-/Stoppton, Phasing, Schräglauf; Bilder als PNG gespeichert (aus OnAir).", makeFax},
+            {"navtex", "NAVTEX", "Decoder", "Seewetter und Navigationswarnungen auf 518 / 490 kHz (SITOR-B): Meldungen mit Kopf, Thema und Fehlerquote (aus OnAir).", makeNavtex},
+            {"rtty", "RTTY", "Decoder", "Fernschreiben 45,45 bis 100 Baud, 85 bis 850 Hz Shift, mit automatischer Suche – Amateurfunk und DWD-Wetter (aus OnAir).", makeRtty},
+            {"olivia", "Olivia & Co.", "Decoder", "Olivia, Contestia, MFSK, THOR, DominoEX und Hellschreiber – robuste Textbetriebsarten des Amateurfunks (aus OnAir).", makeKbd},
+            {"psk", "PSK31", "Decoder", "BPSK31 bis 8PSK250: liest alle PSK-Signale im Ton gleichzeitig, Text je Signal (aus OnAir).", makePsk},
+            {"cw_decoder", "CW (Morse)", "Decoder", "Liest alle Morsesignale im Ton gleichzeitig und lernt das Tempo jedes Senders (aus OnAir).", makeCwDecoder},
         };
         addIqMeterTypes(v);   // Messgeräte and Störungssuche for IQ
         const std::vector<ModuleInfo> targets = {

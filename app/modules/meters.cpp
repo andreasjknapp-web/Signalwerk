@@ -8,6 +8,7 @@
 // FM-demodulates first; Signalwerk's copy has an audio mode for this).
 // All three pass the sound on unchanged: they can sit anywhere in a chain.
 #include "modules.h"
+#include "audio_analytic.h"
 #include "dect2/common/window.h"
 #include "dect2/x40/x40_meter.h"
 #include "ui/widgets.h"
@@ -22,37 +23,6 @@ namespace {
 using dect2::cf32;
 
 // real audio -> analytic signal shifted down by fc (Hilbert FIR, Kaiser window, as the clarifier fix of the audio control chain)
-class AudioToBaseband {
-public:
-    static constexpr int kTaps = 383;
-    AudioToBaseband() {
-        for (int i = 0; i < kTaps; i++) {
-            const int k = i - kTaps / 2;
-            const double t = 2.0 * i / (kTaps - 1) - 1.0;
-            const double w = dect2::window::besselI0(5.0 * std::sqrt(std::max(0.0, 1.0 - t * t))) / dect2::window::besselI0(5.0);
-            h_[i] = (k % 2 != 0) ? (float)(2.0 / (3.14159265358979323846 * k) * w) : 0.f;
-        }
-    }
-    void setCenter(double hz) { step_ = -2 * 3.14159265358979323846 * hz / kRate; }
-    cf32 push(float x) {
-        buf_[pos_] = buf_[pos_ + kTaps] = x;
-        const float* b = &buf_[pos_ + 1];   // oldest first: b[0] .. b[kTaps-1] (newest)
-        float q = 0.f;
-        for (int k = 0; k < kTaps; k += 2) q += h_[k] * b[kTaps - 1 - k];
-        const float i = b[kTaps - 1 - kTaps / 2];
-        pos_ = (pos_ + 1) % kTaps;
-        ph_ += step_;
-        if (ph_ < -3.14159265358979323846) ph_ += 2 * 3.14159265358979323846;
-        if (ph_ > 3.14159265358979323846) ph_ -= 2 * 3.14159265358979323846;
-        return cf32(i, q) * cf32((float)std::cos(ph_), (float)std::sin(ph_));
-    }
-private:
-    float h_[kTaps] = {};
-    float buf_[2 * kTaps] = {};
-    int pos_ = 0;
-    double ph_ = 0, step_ = 0;
-};
-
 class MeterModule : public Module, public dect2::x40::Sink {
 public:
     enum Kind { Cw, Fsk, Afsk };

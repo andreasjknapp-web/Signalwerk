@@ -5,6 +5,14 @@
 
 namespace dect2 {
 
+// OnAir's test-signal settings, only the part the HF decoders' test generators read (modeOpt / modeVal)
+struct SynthConfig {
+    double snrDb = 30, cfoHz = 0, sroPpm = 0, pace = 1.0;
+    int mode = 0;
+    int modeOpt[12] = {};
+    double modeVal[4] = {};
+};
+
 enum class FileFormat { CS8, CU8, CF32, CI16, CU16 };   // CI16 / CU16 come from SigMF and WAV files only
 // By the extension (.cu8, .cs8, .cf32 / .fc32 / .raw32, .ci16 / .cs16, .cu16); CU8 when it does not say
 FileFormat guessFormat(const std::string& path);

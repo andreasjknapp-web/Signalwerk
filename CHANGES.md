@@ -163,3 +163,31 @@ Die Module ließen sich nicht am Kopf verschieben, und der Ein/Aus-Schalter auf 
 Schaltfläche des Hintergrunds (zum Verschieben der Ansicht) lag über allem, und ImGui gibt die Maus dem zuerst angelegten Element.
 Behebung: der Hintergrund lässt Überlappung zu (`SetNextItemAllowOverlap`). Neuer Test `tests/test_ui_mouse.cpp` mit simulierter Maus:
 Modul ziehen, Schalter, Kabel abziehen und wieder stecken, Ansicht verschieben, Auswahl – ohne die Behebung schlagen 4 Prüfungen fehl.
+
+## Signalwerk Stufe 6a: Decoder für Kurzwellen-Ton
+
+Übernommen aus OnAir: Wetterfax und NAVTEX (`marine_fax`, `marine_navtex`, `marine_dsp`), RTTY (`rtty`, `rtty_auto`), die Kbd-Familie
+(Olivia, Contestia, MFSK, THOR, DominoEX, Hellschreiber), der PSK- und der CW-Empfänger (mit Morse-Sprachmodell und Handschrift-Erkennung).
+Neu in Signalwerk: die Module in `app/modules/decoders.cpp` – Ton (48 kHz) → analytisches Signal bzw. 8 kHz → Decoder; Text, Bild, Speichern.
+
+### Anpassungen
+
+- **PSK- und CW-Empfänger** verlangten mindestens 250 kHz Abtastrate (für IQ vom Stick gedacht). Sie arbeiten auch mit dem 48-kHz-Ton
+  eines Empfängers; die Grenze ist auf 48 kHz gesenkt.
+- **Tonausgabe, PSK Reporter, Diagnose** der Decoder: durch stumme Platzhalter ersetzt (`onair_stubs.cpp`); Signalwerk gibt den Ton über den Rack-Ausgang weiter.
+- **NAVTEX-Themen** (Navigationswarnung, Wetterwarnung, Eisbericht …) auf Deutsch.
+- **Wetterfax als PNG:** eigener kleiner PNG-Schreiber (Graustufen, ohne Zusatzbibliothek).
+
+### Fehlerbehebung
+
+| Problem in OnAir (bei Ton statt IQ) | Ursache | Behebung | Vorher | Nachher |
+|---|---|---|---|---|
+| CW-Empfänger meldet im Rauschen Dutzende Scheinsignale mit Buchstabensalat | Rauschboden = Median des ganzen ±7-kHz-Fensters; beim Ton eines Empfängers ist die untere Hälfte (und alles außerhalb des Empfängerfilters) leer, der Median liegt weit unter dem echten Rauschen | Rauschboden nur aus dem Durchlassbereich (300–2700 Hz, `setFloorBandHz`) und dort nur aus den Bins, die Rauschen tragen (bis 20 dB unter dem 90-%-Wert) | 24 Signale bei 2 Sendern | 2 Signale; mit 500-Hz-CW-Filter 1 |
+
+### Prüfung
+
+`tests/test_decoders.cpp` speist jedes Modul mit dem Ton, den ein Empfänger liefern würde (48 kHz, mit Rauschen), erzeugt von OnAirs eigenen Testsendern:
+RTTY 45,45 Bd/170 Hz mit automatischer Suche, Olivia 8/250, zwei PSK31-Signale gleichzeitig, zwei CW-Sender (20 und 28 WpM) gleichzeitig,
+ein CW-Sender hinter einem 500-Hz-Filter, eine NAVTEX-Meldung (SITOR-B, zweimal gesendet), eine Wetterkarte (IOC 576, 120 U/min, 240 Zeilen) –
+alle Texte werden gelesen, die Karte hat 1809 Bildpunkte Breite und landet als PNG im Ordner. Dazu laufen OnAirs eigene Tests der Decoder
+(`tests/onair/test_cw_*`, `test_psk_*`, `test_hfdig_*`).
