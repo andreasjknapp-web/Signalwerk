@@ -72,10 +72,11 @@
   int deg_lambda, el, deg_omega;
   int i, j, r,k;
   data_t u,q,tmp,num1,num2,den,discr_r;
-  data_t lambda[NROOTS+1], s[NROOTS];	/* Err+Eras Locator poly
+  /* Signalwerk: fixed size instead of variable-length arrays (Visual Studio has none); 8-bit symbols: NROOTS <= 255 */
+  data_t lambda[256], s[256];	/* Err+Eras Locator poly
 					 * and syndrome poly */
-  data_t b[NROOTS+1], t[NROOTS+1], omega[NROOTS+1];
-  data_t root[NROOTS], reg[NROOTS+1], loc[NROOTS];
+  data_t b[256], t[256], omega[256];
+  data_t root[256], reg[256], loc[256];
   int syn_error, count;
 
   /* form the syndromes; i.e., evaluate data(x) at roots of g(x) */
