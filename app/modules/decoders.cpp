@@ -10,6 +10,7 @@
 // The audio is the upper sideband: the radio is tuned so the signal's tones fall at about 300 .. 3000 Hz.
 #include "modules.h"
 #include "audio_analytic.h"
+#include "decoder_util.h"
 #include "dect2/cw/cw_rx.h"
 #include "dect2/cw/cw_tel.h"
 #include "dect2/dsp/iq_dsp.h"
@@ -35,38 +36,6 @@
 
 namespace sw {
 namespace {
-namespace fs = std::filesystem;
-fs::path utf8Path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
-std::string pathUtf8(const fs::path& p) { const auto u = p.u8string(); return std::string(u.begin(), u.end()); }
-FILE* openUtf8(const std::string& path, const char* mode) {
-#ifdef _WIN32
-    std::wstring m(mode, mode + std::strlen(mode));
-    return _wfopen(utf8Path(path).wstring().c_str(), m.c_str());
-#else
-    return std::fopen(path.c_str(), mode);
-#endif
-}
-std::string docsDir(const char* sub) {
-    fs::path d;
-#ifdef _WIN32
-    if (const char* up = std::getenv("USERPROFILE")) d = fs::path(up) / "Documents" / "Signalwerk" / sub;
-#else
-    if (const char* h = std::getenv("HOME")) d = fs::path(h) / "Signalwerk" / sub;
-#endif
-    if (d.empty()) d = fs::current_path() / sub;
-    return pathUtf8(d);
-}
-std::string stamp(const char* fmt = "%Y-%m-%d_%H%M%S") {
-    char t[40]; const std::time_t now = std::time(nullptr); std::tm tmv{};
-#ifdef _WIN32
-    localtime_s(&tmv, &now);
-#else
-    localtime_r(&now, &tmv);
-#endif
-    std::strftime(t, sizeof t, fmt, &tmv);
-    return t;
-}
-
 // ---------------------------------------------------------------- a small PNG writer (grey, stored deflate blocks: no compression library)
 uint32_t crc32(const uint8_t* d, size_t n, uint32_t c = 0) {
     static uint32_t t[256]; static bool init = false;

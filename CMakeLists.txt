@@ -64,10 +64,30 @@ else()
 endif()
 
 # Stage 6: the decoders taken over from OnAir (lib/src/dec), with stand-ins for what they call outside themselves (onair_stubs.cpp)
+# OnAir's Rust protocol layers (ADS-B messages, AIS/NMEA, AX.25/APRS, POCSAG/FLEX): third_party/onair_rs, one no_std static library.
+# Needs cargo/rustc >= 1.70; nothing is downloaded (no external crates).
+find_program(SW_CARGO cargo HINTS $ENV{HOME}/.cargo/bin $ENV{USERPROFILE}/.cargo/bin REQUIRED)
+set(SW_RS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/onair_rs)
+set(SW_RS_TARGET ${CMAKE_BINARY_DIR}/rust)
+if(MSVC)
+  set(SW_RS_LIB ${SW_RS_TARGET}/release/onair_rs.lib)
+else()
+  set(SW_RS_LIB ${SW_RS_TARGET}/release/libonair_rs.a)
+endif()
+file(GLOB_RECURSE SW_RS_SRC CONFIGURE_DEPENDS ${SW_RS_DIR}/*.rs ${SW_RS_DIR}/*.toml)
+add_custom_command(OUTPUT ${SW_RS_LIB}
+  COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS CARGO_TARGET_DIR=${SW_RS_TARGET}
+          ${SW_CARGO} build --release --offline --manifest-path ${SW_RS_DIR}/Cargo.toml -p onair --features bare
+  DEPENDS ${SW_RS_SRC} COMMENT "cargo build onair_rs" VERBATIM)
+add_custom_target(onair_rs_cargo DEPENDS ${SW_RS_LIB})
+add_library(onair_rs STATIC IMPORTED GLOBAL)
+set_target_properties(onair_rs PROPERTIES IMPORTED_LOCATION ${SW_RS_LIB})
+add_dependencies(onair_rs onair_rs_cargo)
+
 file(GLOB_RECURSE SW_DEC_SRC CONFIGURE_DEPENDS lib/src/dec/*.cpp)
-add_library(swdec STATIC ${SW_DEC_SRC})
+add_library(swdec STATIC ${SW_DEC_SRC} third_party/karn_rs/init_rs_char.c third_party/karn_rs/decode_rs_char.c)   # Phil Karn's Reed-Solomon (APRS FX.25, LGPL)
 target_include_directories(swdec PUBLIC lib/include PRIVATE third_party/imgui)
-target_link_libraries(swdec PUBLIC swdsp)
+target_link_libraries(swdec PUBLIC swdsp onair_rs)
 if(MSVC)
   target_compile_options(swdec PUBLIC /Zc:preprocessor)   # __VA_OPT__ in OnAir's diag.h
   target_compile_options(swdec PRIVATE /wd4244 /wd4267 /wd4305 /wd4146)

@@ -47,6 +47,22 @@ Allgemeine Empfänger in USB – wird so abgestimmt, dass die Töne des Signals 
 | PSK31 | BPSK31 bis 8PSK250: liest **alle** PSK-Signale im Ton gleichzeitig, eine Zeile je Signal; Klick zeigt den Text groß |
 | CW (Morse) | liest **alle** Morsesignale im Ton gleichzeitig, Tempo je Sender gelernt; auch mit schmalem CW-Filter |
 
+### Decoder am RTL-SDR-Stick (aus OnAir)
+
+Jeder hat einen IQ-Eingang und reicht das IQ unverändert weiter, kann also neben Empfänger und Explorer an denselben Stick. Er dekodiert
+auf einem eigenen Thread, damit der Ton nie stockt. Kanal-Decoder zeigen ihren Kanal im Spektrum-Explorer und übernehmen auf Wunsch die
+Frequenz per Klick. Liegt die Frequenz nicht im IQ-Band, meldet das Modul es (rot).
+
+| Decoder | Stick | Was er zeigt |
+|---|---|---|
+| ADS-B (Flugzeuge) | 1090 MHz, mindestens 2 MS/s | Adresse, Rufzeichen, Squawk, Höhe, Geschwindigkeit, Kurs, Steigrate, Position; mit eigenem Standort auch Entfernung und Richtung |
+| AIS (Schiffe) | etwa 162,0 MHz | beide Kanäle gleichzeitig: MMSI, Name, Rufzeichen, Schiffsart, Status, Position, Fahrt, Kurs, Ziel |
+| APRS | 50 kHz neben 144,800 MHz | Rahmen mit Uhrzeit und Klartext, Stationsliste mit Position und Kommentar |
+| POCSAG / FLEX | 50 kHz neben dem Kanal (DAPNET 439,9875 MHz) | Funkrufe mit RIC, Art und Text, deutsche Umlaute |
+| 433-MHz-Sensoren | 250 kHz über 433,92 MHz (auch 868,3 / 315 MHz) | gut 100 Gerätearten aus rtl_433: Wetterstationen, Thermometer, Reifendruck, Funkschalter, Zähler – mit Werten auf Deutsch |
+
+„Speichern“ legt eine CSV- bzw. Textdatei in `Dokumente\Signalwerk\Decoder` ab.
+
 ### Messgeräte und Störungssuche für IQ (aus OnAir)
 
 Jedes ist ein eigenes Modul mit IQ-Eingang und -Ausgang; es reicht das IQ unverändert weiter und kann hinter einen Spektrum-Explorer
@@ -101,7 +117,9 @@ Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
 
 ## Bauen
 
-CMake 3.20+ und ein C++20-Compiler (Visual Studio 2022 oder neuer). Unter Linux lassen sich Bibliothek, Tests und das Vorschau-Werkzeug bauen.
+CMake 3.20+, ein C++20-Compiler (Visual Studio 2022 oder neuer) und Rust (cargo/rustc ab 1.70, z. B. über rustup) für OnAirs
+Protokollschichten von ADS-B, AIS, APRS und POCSAG (`third_party/onair_rs`, ohne fremde Pakete, gebaut mit `cargo build --offline`).
+Unter Linux lassen sich Bibliothek, Tests und das Vorschau-Werkzeug bauen.
 
 ```
 cmake -S . -B build

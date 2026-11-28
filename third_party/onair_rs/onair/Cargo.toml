@@ -1,0 +1,22 @@
+[package]
+name = "onair"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "OnAir's Rust code as one static library (Signalwerk: only the decoders it uses)"
+
+[lib]
+name = "onair_rs"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+bare = []
+
+[dependencies]
+onair_common = { path = "../onair_common" }
+onair_proto = { path = "../onair_proto" }
+onair_adsb = { path = "../onair_adsb" }
+onair_ax25 = { path = "../onair_ax25" }
+onair_pager = { path = "../onair_pager" }

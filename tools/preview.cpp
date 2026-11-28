@@ -6,6 +6,12 @@
 #include "modules/modules.h"
 #include "dect2/marine/marine_fax.h"
 #include "dect2/psk/psk_gen.h"
+#include "dect2/adsb/adsb_encode.h"
+#include "dect2/adsb/adsb_gen.h"
+#include "dect2/ais/ais_gen.h"
+#include "dect2/ism/ism_gen.h"
+#include "dect2/pager/pager_gen.h"
+#include "dect2/pager/pager_tel.h"
 #include <functional>
 #include <random>
 #include "ui/rack_ui.h"
@@ -222,6 +228,64 @@ int main(int argc, char** argv) {
             feed(fx, 150, [&](float* o, int n) { src.generate(o, (size_t)n); for (int i = 0; i < n; i++) o[i] += nz(rng); });
         }
         if (std::string(argv[5]) == "decodersbig") for (auto& f : fx->fields()) if (f.key == "grosses_fenster") f.set("1");
+    }
+    // stage 6b: RTL-SDR decoders, each fed by hand with OnAir's test transmitters
+    if (argc > 5 && std::string(argv[5]).rfind("rtl", 0) == 0) {
+        rack.clear();
+        sw::Module* st = rack.add("rtl_sdr", 30, 50);
+        sw::Module* ad = rack.add("adsb", 275, 50);
+        sw::Module* ai = rack.add("ais", 275, 230);
+        sw::Module* pg = rack.add("pocsag", 520, 50);
+        sw::Module* is = rack.add("ism", 520, 230);
+        for (sw::Module* d : {ad, ai, pg, is}) rack.connect(st->id, 0, d->id, 0, nullptr);
+        auto feed = [](sw::Module* m, double sec, double rate, double centre, const std::function<void(sw::cf32*, size_t)>& gen) {
+            sw::Signal in, out;
+            in.type = out.type = sw::PortType::IQ;
+            in.iq.reserve(sw::kIqMax); out.iq.reserve(sw::kIqMax);
+            in.iqRate = rate; in.centreHz = centre; in.silent = false;
+            in.iq.resize((size_t)(rate / 100));
+            for (int b = 0; b < (int)(sec * 100); b++) { gen(in.iq.data(), in.iq.size()); const sw::Signal* ins[1] = {&in}; m->process(ins, &out); if (b % 50 == 49) sw::rtlDecoderSync(m); }
+            sw::rtlDecoderSync(m);
+        };
+        {   // a few aircraft over Frankfurt
+            const double rate = 2.4e6;
+            dect2::AdsbMixer mix(rate, 2.0);
+            dect2::AdsbNoise noise(rate, 2.0, 20, 0.1, 7);
+            struct Ac { uint32_t icao; const char* call; int alt; double lat, lon, spd, trk; int vr; };
+            const Ac acs[] = {{0x3C6586, "DLH4AB", 36000, 50.10, 8.60, 452, 271, 0}, {0x4B1815, "SWR12K", 24000, 49.70, 9.10, 410, 320, -1280},
+                              {0x3C4DC3, "DLH9TK", 7800, 50.02, 8.45, 250, 70, -960}, {0x400A2B, "EZY73GL", 38000, 50.40, 8.10, 470, 120, 0},
+                              {0x3C66E9, "CFG5KW", 12500, 49.90, 8.85, 320, 250, 1920}};
+            double t = 0.05;
+            for (int k = 0; k < 24; k++)
+                for (const Ac& a : acs) {
+                    dect2::AdsbTx tx; tx.amp = 0.1f;
+                    const int kind = k % 4;
+                    if (kind == 0) tx.frame = dect2::adsb::encodeIdentification(a.icao, 5, 4, 3, a.call);
+                    else if (kind == 3) tx.frame = dect2::adsb::encodeVelocity(a.icao, 5, a.spd, a.trk, a.vr, false, 0);
+                    else tx.frame = dect2::adsb::encodeAirbornePosition(a.icao, 5, 11, a.alt, false, kind == 2, a.lat, a.lon);
+                    tx.t = t; mix.add(tx); t += 0.011;
+                }
+            feed(ad, t + 0.1, rate, 1090e6, [&](sw::cf32* x, size_t n) { mix.render(x, n); noise.add(x, n); });
+        }
+        {
+            dect2::SynthConfig c; c.snrDb = 25;
+            auto syn = dect2::makeAisSynth(c, 1.024e6);
+            feed(ai, 40, 1.024e6, 162.0e6, [&](sw::cf32* x, size_t n) { syn->generate(x, n); });
+            auto pg1 = dect2::makePagerSynthPage(c, 1.024e6, dect2::kPocsag1200, 2504, 3, dect2::kPagerAlpha, "DAPNET: Rundspruch DL-Rundschau heute 20 Uhr auf 145,550 MHz");
+            feed(pg, 4, 1.024e6, 439.9875e6 + 50e3, [&](sw::cf32* x, size_t n) { pg1->generate(x, n); });
+        }
+        {
+            dect2::IsmGenConfig c;
+            c.rate = 1.024e6; c.dialOffsetHz = -250e3; c.snrDb = 25;
+            int i = 0;
+            for (auto p : {dect2::IsmTx::Nexus, dect2::IsmTx::Tx141th, dect2::IsmTx::Bresser6in1, dect2::IsmTx::Schrader, dect2::IsmTx::Ev1527}) {
+                dect2::IsmGenDevice d; d.proto = p; d.offsetHz = -60e3 + 30e3 * i; d.period = 3; d.phase = 0.2 + 0.5 * i++; c.devs.push_back(d);
+            }
+            dect2::IsmGenerator gen(c);
+            sw::ismTestRealtime(is, false);
+            feed(is, 7, c.rate, 433.92e6 + 250e3, [&](sw::cf32* x, size_t n) { gen.generate(x, n); });
+        }
+        if (std::string(argv[5]) == "rtlbig") for (auto& f : ai->fields()) if (f.key == "grosses_fenster") f.set("1");
     }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal

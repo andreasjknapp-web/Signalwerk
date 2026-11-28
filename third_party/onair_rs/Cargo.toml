@@ -1,0 +1,21 @@
+# Signalwerk: the part of OnAir's Rust workspace (github.com/adswill/OnAir, rust/) that the RTL-SDR decoders need:
+# ADS-B messages, AIS / NMEA (onair_proto), AX.25 / APRS, POCSAG / FLEX. No external crates: built with `cargo build --offline`.
+[workspace]
+resolver = "2"
+members = ["onair_common", "onair_proto", "onair_adsb", "onair_ax25", "onair_pager", "onair"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+publish = false
+license = "GPL-3.0-or-later"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

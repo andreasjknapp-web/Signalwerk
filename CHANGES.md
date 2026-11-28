@@ -191,3 +191,34 @@ RTTY 45,45 Bd/170 Hz mit automatischer Suche, Olivia 8/250, zwei PSK31-Signale g
 ein CW-Sender hinter einem 500-Hz-Filter, eine NAVTEX-Meldung (SITOR-B, zweimal gesendet), eine Wetterkarte (IOC 576, 120 U/min, 240 Zeilen) –
 alle Texte werden gelesen, die Karte hat 1809 Bildpunkte Breite und landet als PNG im Ordner. Dazu laufen OnAirs eigene Tests der Decoder
 (`tests/onair/test_cw_*`, `test_psk_*`, `test_hfdig_*`).
+
+## Signalwerk Stufe 6b: Decoder am RTL-SDR-Stick
+
+Übernommen aus OnAir: die Empfänger für ADS-B (`adsb_rx`, `adsb_demod`, `adsb_track`, `adsb_trust`, `adsb_reg`), AIS (`ais_rx`, `ais_phy`,
+`ais_apps`, `ais_alerts`, `ais_anomaly`, `ais_sat`, `ais_mid`), APRS/Packet (`packet_rx`, `packet_demod`, `packet_fec`, `packet_path`, `aprs_board`),
+POCSAG/FLEX (`pager_rx`, `pager_combine`, `pager_intel`, Fünftonfolgen `seq_decoder`) und die 433-MHz-Sensoren (`ism_*`, `sigfox_proto`),
+dazu ihre Testsender. Die Protokollschichten von ADS-B, AIS/NMEA, AX.25/APRS und POCSAG/FLEX gibt es in OnAir nur noch in Rust: die
+Kisten `onair_common`, `onair_proto`, `onair_adsb`, `onair_ax25`, `onair_pager` liegen unverändert in `third_party/onair_rs` und werden als
+eine `no_std`-Bibliothek gebaut. Reed-Solomon für FX.25: Phil Karns Bibliothek (LGPL, `third_party/karn_rs`).
+Neu in Signalwerk: die Module in `app/modules/rtl_decoders.cpp` – IQ durchreichen, ein Ring von einer halben Sekunde zu einem eigenen
+Decoder-Thread (ein langsamer Decoder hält das Rack nie auf; verworfene Abtastwerte werden angezeigt), Tabellen, Speichern als CSV.
+
+### Anpassungen
+
+- **Regel-Automatik, Datenweiterleitung (SBS, Beast, AIS- und APRS-IS-Feeds, KISS), Wireshark-Ausgabe, Sitzungsstatistik, Seenot-Lagebild,
+  fremde ADS-B-Quellen, Satellitenbahnen:** in Signalwerk nicht vorhanden; stumme Platzhalter in `onair_stubs_rtl.cpp`.
+- **Deutsche Anzeige:** Schiffsarten und Navigationsstatus, Gerätearten und Messwerte der Sensoren (Temperatur, Luftfeuchte, Wind …),
+  Höhen und Geschwindigkeiten zusätzlich in m und km/h.
+
+### Fehlerbehebung
+
+| Problem | Behebung |
+|---|---|
+| `__builtin_popcount` (nur GCC/Clang) in ADS-B, Pager-Kombinierer und AX.25 – mit Visual Studio nicht übersetzbar | `std::popcount` (C++20) |
+
+### Prüfung
+
+`tests/test_rtl_decoders.cpp` speist jedes Modul mit einem IQ-Band, wie es der Stick liefert (Mittenfrequenz wie beim echten Abstimmen),
+aus OnAirs Testsendern: zwei Flugzeuge mit Rufzeichen, Höhe und Position (2,4 MS/s, Rauschen); OnAirs AIS-Szene mit gut zehn Schiffen,
+Landstation und Seezeichen (alle mit Position, die meisten mit Namen); der APRS-Zyklus (alle Rahmen); ein POCSAG-1200-Funkruf mit
+„Grüße … schön“; drei Funksensoren (Nexus, LaCrosse, Bresser 6-in-1) mit ihren Werten. Dazu: Stick auf falscher Frequenz wird gemeldet.

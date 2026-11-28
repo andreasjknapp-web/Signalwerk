@@ -56,6 +56,16 @@ void rttyTestSet(Module* m, int baud, int shift, bool aut);
 void kbdTestSet(Module* m, int fam, int tonesIdx, int bwIdx, double centre);
 void navtexTestCentre(Module* m, double hz);
 bool faxTestImage(Module* m, int* state, int* lines, int* width);
+// stage 6b: decoders on the IQ band of an RTL-SDR stick (rtl_decoders.cpp)
+Module* makeAdsb();
+Module* makeAis();
+Module* makeAprs();
+Module* makePager();
+Module* makeIsm();
+void rtlDecoderSync(Module* m);                 // tests: wait until the queued IQ is decoded
+std::string rtlDecoderText(Module* m);          // tests: what was decoded
+void rtlDecoderSetFreq(Module* m, double hz);
+void ismTestRealtime(Module* m, bool on);
 void addIqMeterTypes(std::vector<ModuleInfo>& v);   // the 22 IQ instruments and interference finders (iq_meters.cpp)
 std::string iqMeterHeadline(Module* m);
 std::vector<std::pair<std::string, std::string>> iqMeterFacts(Module* m);

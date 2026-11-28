@@ -32,6 +32,11 @@ const std::vector<ModuleInfo>& moduleTypes() {
             {"olivia", "Olivia & Co.", "Decoder", "Olivia, Contestia, MFSK, THOR, DominoEX und Hellschreiber – robuste Textbetriebsarten des Amateurfunks (aus OnAir).", makeKbd},
             {"psk", "PSK31", "Decoder", "BPSK31 bis 8PSK250: liest alle PSK-Signale im Ton gleichzeitig, Text je Signal (aus OnAir).", makePsk},
             {"cw_decoder", "CW (Morse)", "Decoder", "Liest alle Morsesignale im Ton gleichzeitig und lernt das Tempo jedes Senders (aus OnAir).", makeCwDecoder},
+            {"adsb", "ADS-B (Flugzeuge)", "Decoder", "Flugzeuge auf 1090 MHz: Kennung, Rufzeichen, Höhe, Geschwindigkeit, Kurs, Position, Entfernung (aus OnAir). Stick auf 1090 MHz, 2,4 MS/s.", makeAdsb},
+            {"ais", "AIS (Schiffe)", "Decoder", "Schiffe auf 161,975 / 162,025 MHz: Name, Rufzeichen, Art, Status, Position, Fahrt, Ziel (aus OnAir).", makeAis},
+            {"aprs", "APRS", "Decoder", "Packet-Radio 1200 Bd auf 144,800 MHz: Positionen, Wetter, Nachrichten der Funkamateure (aus OnAir).", makeAprs},
+            {"pocsag", "POCSAG / FLEX", "Decoder", "Funkrufe (Pager) POCSAG 512–2400 Bd und FLEX, z. B. DAPNET auf 439,9875 MHz (aus OnAir).", makePager},
+            {"ism", "433-MHz-Sensoren", "Decoder", "Funk-Wetterstationen, Thermometer, Reifendruck, Funkschalter, Zähler auf 433 / 868 MHz – die Protokolle von rtl_433 (aus OnAir).", makeIsm},
         };
         addIqMeterTypes(v);   // Messgeräte and Störungssuche for IQ
         const std::vector<ModuleInfo> targets = {
