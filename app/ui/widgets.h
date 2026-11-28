@@ -25,6 +25,7 @@ bool toggle(const char* id, bool* v);
 void help(const char* text);
 void label(const char* text);
 bool sliderF(const char* text, const char* id, float* v, float lo, float hi, const char* fmt, ImGuiSliderFlags fl = 0);
+bool sliderI(const char* text, const char* id, int* v, int lo, int hi, const char* fmt = "%d");
 bool percent(const char* text, const char* id, float* v01);
 bool comboI(const char* text, const char* id, int* v, const char* const* names, int n);
 template <class E> bool combo(const char* text, const char* id, E* v, const char* const* names, int n) {

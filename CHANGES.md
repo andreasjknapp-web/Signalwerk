@@ -127,3 +127,32 @@ in 10-ms-Blöcken) und vergleicht:
 | Sender-Frequenzstabilität | Einschwingen von +300 Hz | Anfang > 100 Hz, Ende ≈ 0 | +151 / 0 Hz |
 | Sendezeit-Logger | 2 s an, 3 s aus | 4 Aussendungen | 4 |
 | Rauschzahl (Y-Faktor) | Rauschsprung 3 dB | Y = 3,0 dB | 3,00 dB |
+
+## Signalwerk Stufe 4: Spektrum-Analysator, Signal-Werkbank, IQ-Aufnahme (zweites Paket)
+
+Übernommen aus OnAir: der Durchlauf-Scanner (`sweep/sweep.cpp`, `sweep_io.cpp`), die Signal-Werkbank (`wb/*`: Quelle, Spektrogramm,
+Messen, Demodulieren, Bits, Testsignale, Export) und das Lesen von IQ-Dateien (`source/iq_file.cpp`). Dazu OnAirs eigene Tests
+(`tests/onair/`: wb_bits, wb_demod, wb_measure, wb_source, sweep) – sie laufen alle unverändert durch.
+
+Weggelassen oder ersetzt:
+
+- **Signal-Erkennung** in der Werkbank (OnAirs `engine/sig_ident`, rund 2000 Zeilen mit den Tabellen aller Betriebsarten): nicht übernommen.
+- **FFmpeg** für Audiodateien: ersetzt durch miniaudio (WAV, FLAC, MP3).
+- **BLUE-Format** (X-Midas): nicht übernommen.
+- **SigMF- und WAV-Lesen:** in OnAir in einer Rust-Bibliothek; in Signalwerk als kleines C++ (`files_proto_sw.cpp`).
+- **Thread-Pool und Automationen** im Durchlauf-Scanner: entfernt (der Durchlauf rechnet auf seinem eigenen Thread).
+
+### Fehlerbehebungen
+
+| Problem | Behebung |
+|---|---|
+| Dateien über 2 GB: Größe über `ftell` (unter Windows 32 Bit) | `std::filesystem::file_size` |
+| Pfade mit Umlauten unter Windows (`fopen`) | UTF-8-sicheres Öffnen (`u8fopen`) |
+| SDR#- und HDSDR-Aufnahmen: Mittenfrequenz im `auxi`-Block wurde nicht gelesen | wird gelesen; der Dateiname bleibt Ersatz |
+| Kleine IQ-WAV-Dateien wurden als Audio geöffnet | eine Stereo-WAV mit Frequenzangabe ist eine IQ-Aufnahme, gleich wie groß |
+| Meldungen der Werkbank auf Englisch | auf Deutsch |
+
+### Prüfung
+
+- `tests/test_iq_files.cpp`: IQ-Testsignal aufnehmen (SigMF und IQ-WAV) und wieder abspielen: SigMF bitgenau, WAV innerhalb der 16-Bit-Rundung (2,6·10⁻⁵), Rate und Mittenfrequenz kommen zurück.
+- `tests/test_workbench.cpp`: Spektrum-Analysator über 86–108 MHz mit künstlichem Band findet alle Träger; Werkbank misst an einem 2-FSK-Signal 1200,0 Bd und demoduliert 2999 Bits ohne Fehler; Schnappschuss vom IQ-Eingang, darin der AM-Sender mit 2 kHz belegter Bandbreite.

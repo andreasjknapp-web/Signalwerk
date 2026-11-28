@@ -20,6 +20,7 @@
 namespace sw {
 
 FileDialogFn gFileDialog = nullptr;
+SaveDialogFn gSaveDialog = nullptr;
 OpenFolderFn gOpenFolder = nullptr;
 
 namespace {
@@ -363,7 +364,7 @@ public:
         if (ImGui::InputText("##path", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue)) { load(buf); ch = true; }
         if (gFileDialog) {
             ImGui::SameLine();
-            if (ImGui::Button("Wählen …", ImVec2(-1, 0))) { const std::string p = gFileDialog("Audiodatei öffnen"); if (!p.empty()) { load(p); ch = true; } }
+            if (ImGui::Button("Wählen …", ImVec2(-1, 0))) { const std::string p = gFileDialog("Audiodatei öffnen", FileAudio); if (!p.empty()) { load(p); ch = true; } }
         }
         const bool open = open_.load();
         ImGui::BeginDisabled(!open);

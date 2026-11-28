@@ -15,6 +15,8 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <thread>
+#include <chrono>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
@@ -152,6 +154,25 @@ int main(int argc, char** argv) {
         }
         if (std::string(argv[5]) == "iqbig") for (auto& f : ex->fields()) if (f.key == "grosses_fenster") f.set("1");
     }
+    // stage 4, package 2: analyser (synthetic band) and workbench (a 2-FSK recording, measured and demodulated)
+    sw::Module* analyser = nullptr;
+    if (argc > 5 && std::string(argv[5]).rfind("analyser", 0) == 0) {
+        analyser = rack.add("spectrum_analyser", 275, 420);
+        sw::analyserUseFake(analyser, 86e6, 108e6);
+        analyser->start(nullptr);
+        for (int i = 0; i < 100 && sw::analyserSweeps(analyser) < 12; i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (std::string(argv[5]) == "analyserbig") for (auto& f : analyser->fields()) if (f.key == "grosses_fenster") f.set("1");
+    }
+    if (argc > 6 && std::string(argv[5]) == "workbench") {
+        sw::Module* w = rack.add("workbench", 275, 420);
+        sw::workbenchOpen(w, argv[6]);
+        sw::workbenchSelect(w, 4800, 4800 + 48000 * 2, 0, 0);
+        double obw = 0, baud = 0;
+        sw::workbenchMeasureText(w, &obw, &baud);
+        sw::workbenchDemodBits(w, 6, 1200, nullptr);
+        if (argc > 7) sw::workbenchShowTab(w, std::atoi(argv[7]));
+        for (auto& f : w->fields()) if (f.key == "fenster") f.set("1");
+    }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal
 
@@ -162,7 +183,9 @@ int main(int argc, char** argv) {
         ImGui::Render();
         updateTextures(ImGui::GetDrawData());
         for (int i = 0; i < 5; i++) rack.processBlock();
+        if (f == 60 && argc > 5 && std::string(argv[5]) == "workbench") std::this_thread::sleep_for(std::chrono::milliseconds(800));   // the spectrogram thread
     }
+    if (analyser) analyser->stop();
     std::vector<float> img((size_t)W * H * 3, 0.f);
     render(ImGui::GetDrawData(), img, W, H);
     std::vector<unsigned char> px(img.size());

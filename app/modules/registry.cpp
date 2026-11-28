@@ -12,9 +12,12 @@ const std::vector<ModuleInfo>& moduleTypes() {
         {"test_signal", "Testsignal", "Quellen", "Erzeugt Töne, Rauschen oder sprachähnlichen Ton mit Störungen – zum Ausprobieren einer Kette ohne Radio.", makeTestSignal},
         {"file_in", "Datei abspielen", "Quellen", "Spielt eine WAV-, FLAC- oder MP3-Datei ab – z. B. eine eigene Aufnahme.", makeFilePlayer},
         {"rtl_sdr", "RTL-SDR-Stick", "Quellen", "IQ vom RTL-SDR-Stick (RTL-SDR Blog V3 und V4, Nooelec NESDR SMArt v5 u. a.): Frequenz, Abtastrate, Verstärkung, Kurzwelle, Bias-T.", makeRtlSdr},
+        {"iq_file", "IQ-Datei", "Quellen", "Spielt IQ-Aufnahmen ab: SigMF, IQ-WAV (SDR#, HDSDR), cu8, cs8, cs16, cf32 – auch eigene Aufnahmen. Für Tests ohne Stick und zum Nachhören.", makeIqFilePlayer},
         {"iq_test", "IQ-Testsignal", "Quellen", "Ein IQ-Band mit AM-, USB-, CW- und NFM-Sender und Rauschen – zum Ausprobieren eines Empfängers ohne Stick.", makeIqTestSignal},
         {"iq_nb", "Störaustaster", "Signalbearbeitung", "Blendet kurze Störspitzen (Zündfunken, Weidezaun) im IQ-Band aus, bevor ein Empfänger sie hört (aus OnAir).", makeIqNoiseBlanker},
         {"receiver", "Allgemeiner Empfänger", "Signalbearbeitung", "Macht aus IQ hörbaren Ton: AM mit dem AM-Prozessor, USB, LSB, CW, NFM und WFM (aus OnAir).", makeReceiver},
+        {"spectrum_analyser", "Spektrum-Analysator", "Werkzeuge", "Durchläuft mit einem eigenen Stick große Bereiche (etwa das UKW-Band oder 24 bis 1766 MHz): Spur, Max-Halten, Wasserfall der Durchläufe und eine Liste der gefundenen Signale (aus OnAir).", makeAnalyser},
+        {"workbench", "Signal-Werkbank", "Werkzeuge", "Untersucht Aufnahmen oder einen Schnappschuss vom IQ-Eingang: Spektrogramm, Auswahl mit der Maus, Messen (Bandbreiten, Symbolrate, Bursts), Demodulieren (AM bis 8PSK, Augendiagramm, Konstellation), Bits umwandeln und durchsuchen, Export (aus OnAir).", makeWorkbench},
         {"iq_explorer", "Spektrum-Explorer", "Werkzeuge", "Spektrum und Wasserfall des IQ-Bands; ein Klick stimmt die Empfänger dahinter ab. Großes Fenster möglich.", makeIqExplorer},
         {"cleanup", "Klangbereinigung", "Signalbearbeitung", "Rauschminderung, KI-Rauschentferner, Pfeiftöne, Sprach-EQ, De-Esser, Rauschsperre, Pegelausgleich.", makeCleanup},
         {"control", "Filterkette", "Signalbearbeitung", "Hoch-/Tiefpass, Kerbe, Equalizer, De-Emphasis, AGC, Klarifier, Squelch mit CTCSS/DCS.", makeControl},
@@ -26,6 +29,7 @@ const std::vector<ModuleInfo>& moduleTypes() {
         };
         addIqMeterTypes(v);   // Messgeräte and Störungssuche for IQ
         const std::vector<ModuleInfo> targets = {
+        {"iq_recorder", "IQ-Aufnahme", "Ziele", "Nimmt das IQ-Band auf: SigMF (cf32) oder IQ-WAV 16 Bit mit Frequenz im auxi-Block (SDR#, HDSDR). Frequenz und Rate im Dateinamen.", makeIqRecorder},
         {"speaker", "Lautsprecher", "Ziele", "Gibt den Ton auf einem Ausgabegerät aus: Lautsprecher, Kopfhörer.", makeSpeaker},
         {"recorder", "Aufnahme", "Ziele", "Nimmt den Ton als WAV-Datei auf (16 Bit oder 32 Bit Gleitkomma) und reicht ihn weiter.", makeRecorder},
         };

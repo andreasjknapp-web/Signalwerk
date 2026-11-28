@@ -61,3 +61,18 @@ void fftSplit(float* re, float* im, int log2n, bool inverse) {
 }
 
 }  // namespace dect2
+
+namespace dect2 {
+// OnAir's portable desamp (vDSP_desamp): c[i] = sum_k f[k] * a[i * decim + k], for the workbench's band extractor
+void desamp(const float* a, int decim, const float* f, float* c, int n, int p) {
+    for (int i = 0; i < n; i++) {
+        float acc[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        const float* x = a + (size_t)i * decim;
+        int k = 0;
+        for (; k + 8 <= p; k += 8) for (int l = 0; l < 8; l++) acc[l] += f[k + l] * x[k + l];
+        float s = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
+        for (; k < p; k++) s += f[k] * x[k];
+        c[i] = s;
+    }
+}
+}  // namespace dect2

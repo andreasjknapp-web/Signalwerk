@@ -26,6 +26,24 @@ Module* makeIqTestSignal();
 Module* makeIqNoiseBlanker();
 Module* makeReceiver();
 Module* makeIqExplorer();
+Module* makeIqRecorder();
+Module* makeIqFilePlayer();
+void iqRecorderSetup(Module* m, const std::string& folder, int format);   // format 0 SigMF, 1 IQ WAV
+bool iqRecorderStart(Module* m);
+std::string iqRecorderStop(Module* m);
+bool iqFileLoad(Module* m, const std::string& path);
+bool iqFileAtEnd(Module* m);
+Module* makeAnalyser();
+void analyserUseFake(Module* m, double lo, double hi);   // a synthetic band instead of the stick (tests, preview)
+int analyserSweeps(Module* m);
+std::vector<std::pair<double, double>> analyserSignals(Module* m);   // frequency, dB over the noise
+Module* makeWorkbench();
+bool workbenchOpen(Module* m, const std::string& path);
+bool workbenchSnapshot(Module* m);
+void workbenchShowTab(Module* m, int tab);   // 0 Messen, 1 Demodulieren, 2 Bits, 3 Export
+void workbenchSelect(Module* m, uint64_t t0, uint64_t t1, double f0, double f1);
+std::string workbenchMeasureText(Module* m, double* obw, double* baud);
+size_t workbenchDemodBits(Module* m, int kind, double baud, std::vector<uint8_t>* bits);
 void addIqMeterTypes(std::vector<ModuleInfo>& v);   // the 22 IQ instruments and interference finders (iq_meters.cpp)
 std::string iqMeterHeadline(Module* m);
 std::vector<std::pair<std::string, std::string>> iqMeterFacts(Module* m);
@@ -43,9 +61,12 @@ void dropRxMark(int id);
 std::vector<RxMark> rxMarks();
 
 // file dialogs: set by the Windows program (main_win32.cpp); without them the modules show a text field only
-using FileDialogFn = std::string (*)(const char* title);
+enum FileKind { FileAudio = 0, FileIq = 1, FileAny = 2, FileCsv = 3 };
+using FileDialogFn = std::string (*)(const char* title, int kind);                          // open; "" when cancelled
+using SaveDialogFn = std::string (*)(const char* title, const char* defaultName, int kind);  // save as; "" when cancelled
 using OpenFolderFn = void (*)(const std::string& folder);
 extern FileDialogFn gFileDialog;
+extern SaveDialogFn gSaveDialog;
 extern OpenFolderFn gOpenFolder;
 
 // for tests

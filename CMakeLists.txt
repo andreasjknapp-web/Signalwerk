@@ -27,6 +27,8 @@ endif()
 add_library(swdsp STATIC
   lib/src/audio_cleanup.cpp lib/src/audio_control.cpp lib/src/neural_nr.cpp lib/src/am_proc.cpp
   lib/src/tones_proto.cpp lib/src/noise_blanker.cpp lib/src/dsp_compat.cpp lib/src/exact_resampler.cpp lib/src/iq_dsp.cpp
+  lib/src/iq_file.cpp lib/src/files_proto_sw.cpp lib/src/sweep.cpp lib/src/sweep_io.cpp lib/src/wb/wb_bits.cpp lib/src/wb/wb_demod.cpp lib/src/wb/wb_dsp.cpp
+  lib/src/wb/wb_export.cpp lib/src/wb/wb_gen.cpp lib/src/wb/wb_measure.cpp lib/src/wb/wb_source.cpp lib/src/wb/wb_view.cpp
   lib/src/x40/x40_cwkeying.cpp lib/src/x40/x40_fskan.cpp lib/src/x40/x40_afsk.cpp
   lib/src/x40/x40_evm.cpp lib/src/x40/x40_freqacc.cpp lib/src/x40/x40_pttlog.cpp lib/src/x40/x40_inputhealth.cpp lib/src/x40/x40_phasenoise.cpp lib/src/x40/x40_ssbtest.cpp lib/src/x40/x40_sinad.cpp lib/src/x40/x40_yfactor.cpp lib/src/x40/x40_noisefloor.cpp lib/src/x40/x40_nfmdev.cpp lib/src/x40/x40_txstability.cpp lib/src/x40/x40_papr.cpp lib/src/x40/x40_occbw.cpp lib/src/x40/x40_glitch.cpp lib/src/x40/x40_plnoise.cpp lib/src/x40/x40_occupancy.cpp lib/src/x40/x40_intermod.cpp lib/src/x40/x40_spur.cpp lib/src/x40/x40_hop.cpp lib/src/x40/x40_birdie.cpp lib/src/x40/x40_burst.cpp lib/src/x40/x40_speckurt.cpp)
 target_include_directories(swdsp PUBLIC lib/include lib/src/x40)
@@ -73,9 +75,9 @@ target_include_directories(imgui PUBLIC third_party/imgui third_party/imgui/back
 # ---------------------------------------------------------------- the rack, the modules, the UI
 file(GLOB SW_MODULES CONFIGURE_DEPENDS app/modules/*.cpp)
 add_library(swapp STATIC
-  app/core/rack.cpp app/core/devices.cpp app/core/miniaudio_impl.c
+  app/core/rack.cpp app/core/devices.cpp app/core/miniaudio_impl.c app/core/audio_decode.cpp
   ${SW_MODULES}
-  app/ui/widgets.cpp app/ui/rack_ui.cpp
+  app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp
   ${GEN}/fonts_embedded.cpp)
 target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
 target_link_libraries(swapp PUBLIC swdsp imgui rtlsdr)
@@ -98,7 +100,7 @@ endif()
 
 # ---------------------------------------------------------------- tests
 enable_testing()
-file(GLOB SW_TESTS CONFIGURE_DEPENDS tests/test_*.cpp)
+file(GLOB SW_TESTS CONFIGURE_DEPENDS tests/test_*.cpp tests/onair/test_*.cpp)   # tests/onair: OnAir's own tests of what was taken over
 foreach(t ${SW_TESTS})
   get_filename_component(name ${t} NAME_WE)
   add_executable(${name} ${t})

@@ -104,6 +104,11 @@ bool sliderF(const char* text, const char* id, float* v, float lo, float hi, con
     return ImGui::SliderFloat(id, v, lo, hi, fmt, fl | ImGuiSliderFlags_AlwaysClamp);
 }
 
+bool sliderI(const char* text, const char* id, int* v, int lo, int hi, const char* fmt) {
+    label(text);
+    return ImGui::SliderInt(id, v, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp);
+}
+
 bool percent(const char* text, const char* id, float* v01) {
     float p = *v01 * 100.f;
     label(text);

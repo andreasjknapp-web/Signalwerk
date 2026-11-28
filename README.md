@@ -3,13 +3,14 @@
 Ein Funk-Baukasten für Windows: Bausteine (Module) aus [OnAir](https://github.com/adswill/OnAir) werden in einem „Rack“ eingesetzt
 und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Filterkette → Lautsprecher.
 
-**Stand: Stufe 4, erstes Paket** – Rack mit Filtern, Audio-Werkzeugen, RTL-SDR-Empfang und 22 IQ-Messgeräten und Störungssuchern. Spektrum-Analysator, Signal-Werkbank, MIDI und Decoder folgen (siehe Strategiepapier).
+**Stand: Stufe 4** – Rack mit Filtern, Audio-Werkzeugen, RTL-SDR-Empfang, 22 IQ-Messgeräten und Störungssuchern, Spektrum-Analysator, Signal-Werkbank und IQ-Aufnahme. MIDI und Decoder folgen (siehe Strategiepapier).
 
 ## Module
 
 | Modul | Art | Was es macht |
 |---|---|---|
 | RTL-SDR-Stick | Quelle (IQ) | RTL-SDR Blog V3 und V4, Nooelec NESDR SMArt v5 u. a.: Frequenz, Bandsprung, Abtastrate, Verstärkung, Kurzwelle (V4: Aufwärtsmischer, V3/v5: Direktabtastung unter 24 MHz), ppm, Bias-T |
+| IQ-Datei | Quelle (IQ) | Spielt IQ-Aufnahmen in Echtzeit ab: SigMF, IQ-WAV (SDR#, HDSDR; Frequenz aus dem auxi-Block), cu8, cs8, cs16, cf32 (Rate aus dem Namen oder einstellbar), auch Stereo-Audio als IQ; Stelle, Pause, Wiederholen |
 | IQ-Testsignal | Quelle (IQ) | Ein IQ-Band mit AM-, USB-, CW- und NFM-Sender, Rauschen und auf Wunsch Zündfunken – zum Üben ohne Stick |
 | Audioeingang | Quelle | Ton von Line-In (KW-Radio), Mikrofon, USB-Soundkarte, virtuellem Audiokabel |
 | Ton abgreifen | Quelle | Nimmt auf, was ein Ausgabegerät abspielt (Windows-Loopback) – z. B. das SDR-Programm auf HDMI oder Headset |
@@ -20,12 +21,15 @@ und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Fi
 | Klangbereinigung | Signalbearbeitung | Rauschminderung, KI-Rauschentferner, Pfeiftöne, Sprach-EQ, De-Esser, Rauschsperre, Pegelausgleich |
 | Filterkette | Signalbearbeitung | Hoch-/Tiefpass, Kerbe, Equalizer, De-Emphasis, AGC, Klarifier, Squelch mit CTCSS/DCS |
 | Spektrum-Explorer | Werkzeug (IQ) | Spektrum und Wasserfall des IQ-Bands mit den Kanälen der Empfänger; Klick stimmt ab, Mausrad zoomt, rechte Maustaste verschiebt; großes eigenes Fenster |
+| Spektrum-Analysator | Werkzeug (eigener Stick) | Durchläuft große Bereiche (Vorlagen: UKW, Flugfunk, 2 m, DAB+, 70 cm, ISM, PMR, SRD, Kurzwelle, alles): Spur, Max-Halten, Mittelwert, Wasserfall der Durchläufe, Liste der Signale, CSV-Export; Klick kopiert die Frequenz (aus OnAir) |
+| Signal-Werkbank | Werkzeug (IQ → Ton) | Untersucht eine Aufnahme oder einen Schnappschuss der letzten Sekunden: Spektrogramm, Auswahl mit der Maus, Messen (Bandbreiten, 99 %, Symbolrate, Bursts), Demodulieren (AM, FM, SSB, CW mit Ton zum Ausgang; ASK, FSK, AFSK, BPSK, QPSK, 8PSK, MSK, GMSK mit Augendiagramm und Konstellation), Bits umwandeln und durchsuchen, Export (aus OnAir) |
 | Spektrum und Wasserfall | Werkzeug | Spektrum und Wasserfall des Tons, im Modul und groß im Inspektor |
 | Pegelmesser | Werkzeug | Spitze, RMS, Crest-Faktor, Übersteuerung, Gleichanteil je Kanal |
 | CW-Tastqualität | Werkzeug | Tempo (WpM), Strich/Punkt, Pausen, Gewicht, Flanken, Chirp einer CW-Aussendung (aus OnAir) |
 | FSK-Analyse | Werkzeug | Schrittrate, Shift, Stufen, Modulationsindex – z. B. RTTY 45,45 Bd / 170 Hz (aus OnAir) |
 | AFSK-Analyse | Werkzeug | Mark-/Space-Ton, Twist und Pegel von 1200-Baud-Packet (APRS) im FM-Ton (aus OnAir) |
 | Lautsprecher | Ziel | Ausgabe auf Lautsprecher oder Kopfhörer, mit Lautstärke und Stummschaltung |
+| IQ-Aufnahme | Ziel (IQ) | Nimmt das IQ-Band auf: SigMF (cf32) oder IQ-WAV 16 Bit (SDR#-kompatibel), Frequenz und Rate im Namen, in `Dokumente\Signalwerk\IQ` |
 | Aufnahme | Ziel | WAV-Datei (16 Bit oder 32 Bit Gleitkomma, Stereo oder Mono) in `Musik\Signalwerk` |
 
 ### Messgeräte und Störungssuche für IQ (aus OnAir)

@@ -71,14 +71,34 @@ static std::wstring toWide(const std::string& s) {
     return w;
 }
 // the file dialogs the modules ask for (sw::gFileDialog, sw::gOpenFolder)
-static std::string openFileDialog(const char* title) {
+static const wchar_t* fileFilter(int kind) {
+    switch (kind) {
+    case sw::FileIq: return L"IQ-Aufnahmen (WAV, SigMF, cu8, cs8, cs16, cf32)\0*.wav;*.sigmf-meta;*.sigmf-data;*.cu8;*.cs8;*.ci8;*.cs16;*.ci16;*.cu16;*.cf32;*.fc32;*.cfile;*.raw;*.bin;*.iq\0"
+                         L"Audiodateien (WAV, FLAC, MP3)\0*.wav;*.flac;*.mp3\0Alle Dateien\0*.*\0";
+    case sw::FileCsv: return L"CSV-Tabelle\0*.csv\0Alle Dateien\0*.*\0";
+    case sw::FileAny: return L"Alle Dateien\0*.*\0";
+    default: return L"Audiodateien (WAV, FLAC, MP3)\0*.wav;*.flac;*.mp3\0Alle Dateien\0*.*\0";
+    }
+}
+static std::string openFileDialog(const char* title, int kind) {
     wchar_t file[4096] = L"";
     const std::wstring t = toWide(title);
     OPENFILENAMEW o{};
     o.lStructSize = sizeof o; o.hwndOwner = g_hwnd; o.lpstrFile = file; o.nMaxFile = 4096; o.lpstrTitle = t.c_str();
-    o.lpstrFilter = L"Audiodateien (WAV, FLAC, MP3)\0*.wav;*.flac;*.mp3\0Alle Dateien\0*.*\0";
+    o.lpstrFilter = fileFilter(kind);
     o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     return GetOpenFileNameW(&o) ? toUtf8(file) : std::string();
+}
+static std::string saveFileDialog(const char* title, const char* defaultName, int kind) {
+    wchar_t file[4096] = L"";
+    const std::wstring d = toWide(defaultName ? defaultName : "");
+    wcsncpy_s(file, d.c_str(), _TRUNCATE);
+    const std::wstring t = toWide(title);
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o; o.hwndOwner = g_hwnd; o.lpstrFile = file; o.nMaxFile = 4096; o.lpstrTitle = t.c_str();
+    o.lpstrFilter = fileFilter(kind);
+    o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    return GetSaveFileNameW(&o) ? toUtf8(file) : std::string();
 }
 static void openFolder(const std::string& folder) {
     CreateDirectoryW(toWide(folder).c_str(), nullptr);
@@ -123,6 +143,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"Signalwerk", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, g_winW, g_winH, nullptr, nullptr, inst, nullptr);
     g_hwnd = hwnd;
     sw::gFileDialog = openFileDialog;
+    sw::gSaveDialog = saveFileDialog;
     sw::gOpenFolder = openFolder;
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);

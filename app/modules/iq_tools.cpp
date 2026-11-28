@@ -6,7 +6,7 @@
 #include "dect2/dsp/dsp_compat.h"
 #include "dect2/general/noise_blanker.h"
 #include "ui/widgets.h"
-#include "imgui_internal.h"   // RegisterUserTexture (the waterfall texture)
+#include "ui/texture_pool.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -153,28 +153,7 @@ private:
 
 std::atomic<uint32_t> gMarkSeq{0};
 
-// waterfall textures stay registered for the life of the program and are reused by later explorers
-std::vector<ImTextureData*> gFreeTex;
 constexpr int kTexW = 1024, kTexH = 256;
-void queueRect(ImTextureData* t, int y, int h);
-void queueAll(ImTextureData* t) { queueRect(t, 0, t->Height); }
-ImTextureData* takeTexture() {
-    if (!gFreeTex.empty()) { ImTextureData* t = gFreeTex.back(); gFreeTex.pop_back(); std::memset(t->Pixels, 0, (size_t)t->GetSizeInBytes()); queueAll(t); return t; }
-    auto* t = IM_NEW(ImTextureData)();
-    t->Create(ImTextureFormat_RGBA32, kTexW, kTexH);
-    ImGui::RegisterUserTexture(t);
-    return t;
-}
-void queueRect(ImTextureData* t, int y, int h) {
-    if (t->Status == ImTextureStatus_WantCreate) return;   // the whole texture goes up anyway
-    ImTextureRect r{0, (unsigned short)y, (unsigned short)t->Width, (unsigned short)h};
-    if (t->Status != ImTextureStatus_WantUpdates) { t->Updates.resize(0); t->UpdateRect = r; t->SetStatus(ImTextureStatus_WantUpdates); }
-    else {
-        const int y0 = std::min<int>(t->UpdateRect.y, y), y1 = std::max<int>(t->UpdateRect.y + t->UpdateRect.h, y + h);
-        t->UpdateRect.x = 0; t->UpdateRect.y = (unsigned short)y0; t->UpdateRect.w = (unsigned short)t->Width; t->UpdateRect.h = (unsigned short)(y1 - y0);
-    }
-    t->Updates.push_back(r);
-}
 
 const int kFftSizes[] = {1024, 2048, 4096, 8192, 16384};
 const char* const kFftNames[] = {"1024", "2048", "4096", "8192", "16384"};
@@ -193,7 +172,7 @@ class IqExplorer : public Module {
 public:
     static constexpr int kHist = 1 << 16;
     IqExplorer() : hist_(kHist, cf32(0, 0)) {}
-    ~IqExplorer() override { if (tex_) gFreeTex.push_back(tex_); }
+    ~IqExplorer() override { if (tex_) ui::releaseTexture(tex_); }
     const char* typeId() const override { return "iq_explorer"; }
     std::vector<PortDesc> inputs() const override { return {{"IQ", PortType::IQ}}; }
     std::vector<PortDesc> outputs() const override { return {{"IQ", PortType::IQ}}; }
@@ -278,13 +257,13 @@ public:
         const double now = ImGui::GetTime();
         if (now - lastRow_ < 1.0 / rowsPerSec_) return;
         lastRow_ = now;
-        if (!tex_) tex_ = takeTexture();
+        if (!tex_) tex_ = ui::takeTexture(kTexW, kTexH);
         double f0, f1;
         view(f0, f1);
         if (f0 != rowF0_ || f1 != rowF1_) {   // a new view: start the waterfall again
             rowF0_ = f0; rowF1_ = f1;
             std::memset(tex_->Pixels, 0, (size_t)tex_->GetSizeInBytes());
-            queueAll(tex_);
+            ui::queueTextureRows(tex_, 0, tex_->Height);
             rows_ = 0;
         }
         head_ = (head_ + kTexH - 1) % kTexH;   // newest row on top
@@ -295,7 +274,7 @@ public:
             const double a = f0 + (f1 - f0) * c / kTexW, b = f0 + (f1 - f0) * (c + 1) / kTexW;
             px[c] = heat((bandDb(a, b, false) - lo) / (hi - lo));
         }
-        queueRect(tex_, head_, 1);
+        ui::queueTextureRows(tex_, head_, 1);
         rows_ = std::min(rows_ + 1, kTexH);
     }
 
