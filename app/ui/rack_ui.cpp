@@ -281,6 +281,9 @@ void RackUi::canvas(float w, float h) {
     const ImVec2 c1(c0.x + w, c0.y + h);
     // background: drag to pan, click to deselect
     ImGui::SetCursorScreenPos(c0);
+    // the background lies under everything: without AllowOverlap it would take the mouse from the boxes' headers and switches
+    // (ImGui gives the hover to the first item submitted), and a box could not be dragged
+    ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##bg", ImVec2(w, h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     const bool bgHovered = ImGui::IsItemHovered();
     if (ImGui::IsItemActive() && (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle) || ImGui::IsMouseDragging(ImGuiMouseButton_Left))) {

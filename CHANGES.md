@@ -156,3 +156,10 @@ Weggelassen oder ersetzt:
 
 - `tests/test_iq_files.cpp`: IQ-Testsignal aufnehmen (SigMF und IQ-WAV) und wieder abspielen: SigMF bitgenau, WAV innerhalb der 16-Bit-Rundung (2,6·10⁻⁵), Rate und Mittenfrequenz kommen zurück.
 - `tests/test_workbench.cpp`: Spektrum-Analysator über 86–108 MHz mit künstlichem Band findet alle Träger; Werkbank misst an einem 2-FSK-Signal 1200,0 Bd und demoduliert 2999 Bits ohne Fehler; Schnappschuss vom IQ-Eingang, darin der AM-Sender mit 2 kHz belegter Bandbreite.
+
+## Fehlerbehebung 28.11.2026: Maus im Rack
+
+Die Module ließen sich nicht am Kopf verschieben, und der Ein/Aus-Schalter auf den Modulen reagierte nicht. Ursache: die unsichtbare
+Schaltfläche des Hintergrunds (zum Verschieben der Ansicht) lag über allem, und ImGui gibt die Maus dem zuerst angelegten Element.
+Behebung: der Hintergrund lässt Überlappung zu (`SetNextItemAllowOverlap`). Neuer Test `tests/test_ui_mouse.cpp` mit simulierter Maus:
+Modul ziehen, Schalter, Kabel abziehen und wieder stecken, Ansicht verschieben, Auswahl – ohne die Behebung schlagen 4 Prüfungen fehl.
