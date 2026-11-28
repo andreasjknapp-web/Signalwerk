@@ -7,6 +7,13 @@
 #include <cstdarg>
 #include <cstdio>
 
+// Signalwerk: the printf check is a GCC / Clang attribute; Visual Studio has none
+#if defined(__GNUC__) || defined(__clang__)
+#define SW_PRINTF_FMT(f, a) __attribute__((format(printf, f, a)))
+#else
+#define SW_PRINTF_FMT(f, a)
+#endif
+
 namespace dect2 {
 namespace ais {
 
@@ -26,13 +33,13 @@ struct R {
     uint32_t u(size_t p, size_t l) const { return getU(b, p, l); }
     int32_t s(size_t p, size_t l) const { return getS(b, p, l); }
     std::string t(size_t p, size_t l) const { return getText(b, p, l); }
-    void f(const char* key, const char* fmt, ...) __attribute__((format(printf, 3, 4))) {
+    void f(const char* key, const char* fmt, ...) SW_PRINTF_FMT(3, 4) {
         char buf[200];
         va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
         o.fields.push_back({key, buf});
     }
     void fs(const char* key, const std::string& v) { if (!v.empty()) o.fields.push_back({key, v}); }
-    void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+    void add(const char* fmt, ...) SW_PRINTF_FMT(2, 3) {
         char buf[200];
         va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
         if (!o.summary.empty()) o.summary += ", ";
