@@ -10,14 +10,22 @@ namespace dect2::x40 {
 // In-place radix-2 FFT of a power-of-two length
 inline void fftx(std::vector<cf32>& a) {
     const int n = (int)a.size();
+    thread_local std::vector<cf32> tw;
     for (int i = 1, j = 0; i < n; i++) { int bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) std::swap(a[i], a[j]); }
     for (int len = 2; len <= n; len <<= 1) {
+        // Signalwerk fix: the twiddle factors were stepped in float (w *= wl), and after len / 2 steps their error made lines every
+        // n / 16 bins (-86 dBc at 2^18 points in the phase-noise meter) and lifted the floor. Now stepped in double from an exact table.
         const double ang = -2 * kPi / len;
-        const cf32 wl((float)std::cos(ang), (float)std::sin(ang));
-        for (int i = 0; i < n; i += len) {
-            cf32 w(1, 0);
-            for (int k = 0; k < len / 2; k++) { const cf32 u = a[i + k], v = a[i + k + len / 2] * w; a[i + k] = u + v; a[i + k + len / 2] = u - v; w *= wl; }
+        const std::complex<double> wl(std::cos(ang), std::sin(ang));
+        tw.resize((size_t)(len / 2));
+        std::complex<double> w(1, 0);
+        for (int k = 0; k < len / 2; k++) {
+            if ((k & 1023) == 0) w = std::complex<double>(std::cos(ang * k), std::sin(ang * k));
+            tw[(size_t)k] = cf32((float)w.real(), (float)w.imag());
+            w *= wl;
         }
+        for (int i = 0; i < n; i += len)
+            for (int k = 0; k < len / 2; k++) { const cf32 u = a[i + k], v = a[i + k + len / 2] * tw[(size_t)k]; a[i + k] = u + v; a[i + k + len / 2] = u - v; }
     }
 }
 

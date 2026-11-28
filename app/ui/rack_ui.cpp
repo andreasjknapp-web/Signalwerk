@@ -251,21 +251,23 @@ void RackUi::topBar() {
 
 void RackUi::addMenu() {
     if (!ImGui::BeginPopup("##add")) return;
-    std::string cat;
-    for (const auto& t : moduleTypes()) {
-        if (t.category != cat) {
-            if (!cat.empty()) ImGui::Separator();
-            cat = t.category;
-            ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(cat.c_str()); ImGui::PopStyleColor();
+    // one sub-menu per category, in the order of the registry
+    std::vector<std::string> cats;
+    for (const auto& t : moduleTypes()) if (std::find(cats.begin(), cats.end(), t.category) == cats.end()) cats.push_back(t.category);
+    for (const std::string& cat : cats) {
+        if (!ImGui::BeginMenu(cat.c_str())) continue;
+        for (const auto& t : moduleTypes()) {
+            if (t.category != cat) continue;
+            if (ImGui::MenuItem(t.name.c_str())) {
+                // place it right of the rightmost box in view
+                float mx = 40.f, my = 40.f;
+                for (Module* m : rack_.modules()) { if (m->x + 245.f > mx) { mx = m->x + 245.f; my = m->y; } }
+                if (mx > 1400.f) { mx = 40.f; my += 260.f; }
+                if (Module* m = rack_.add(t.typeId, mx, my)) { selected = m->id; notify(t.name + " hinzugefügt"); }
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t.description.c_str());
         }
-        if (ImGui::MenuItem(t.name.c_str())) {
-            // place it right of the rightmost box in view
-            float mx = 40.f, my = 40.f;
-            for (Module* m : rack_.modules()) { if (m->x + 245.f > mx) { mx = m->x + 245.f; my = m->y; } }
-            if (mx > 1400.f) { mx = 40.f; my += 260.f; }
-            if (Module* m = rack_.add(t.typeId, mx, my)) { selected = m->id; notify(t.name + " hinzugefügt"); }
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t.description.c_str());
+        ImGui::EndMenu();
     }
     ImGui::EndPopup();
 }
@@ -313,7 +315,7 @@ void RackUi::canvas(float w, float h) {
         ImU32 stripe = col::accent;
         if (info) {
             if (info->category == "Quellen") stripe = col::rgb(96, 165, 250);
-            else if (info->category == "Werkzeuge") stripe = col::rgb(192, 132, 252);
+            else if (info->category == "Werkzeuge" || info->category == "Messgeräte" || info->category == "Störungssuche") stripe = col::rgb(192, 132, 252);
             else if (info->category == "Ziele") stripe = col::rgb(251, 191, 36);
         }
         dl->AddRectFilled(ImVec2(a.x, a.y), ImVec2(a.x + 4 * dpi, b.y), stripe, 9 * dpi, ImDrawFlags_RoundCornersLeft);

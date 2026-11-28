@@ -84,3 +84,46 @@ Neu geschrieben statt übernommen:
 Gemessen in `tests/test_receiver.cpp` mit dem IQ-Testsignal bei 240 kS/s, 1,024 und 2,048 MS/s: AM-Töne im erwarteten
 Verhältnis (1 kHz : 400 Hz = 0,67 : 0,33), USB- und LSB-Zweiton je 0,50, CW-Ton 700 Hz, NFM und WFM 1 kHz zu 100 % des Tons,
 Klick im Spektrum-Explorer stimmt den Empfänger um, keine Aussetzer bei ±12 % schwankenden Blockgrößen.
+
+## Signalwerk Stufe 4: IQ-Messgeräte und Störungssuche (erstes Paket)
+
+Übernommen aus OnAir (`core/src/x40`): 14 Messgeräte und 8 Störungssucher, Texte ins Deutsche übersetzt
+(`tools/translate_x40_stufe4.py`), Rechenweg unverändert bis auf die Fehlerbehebung unten. Ein gemeinsames Modul
+(`app/modules/iq_meters.cpp`) mischt den Kanal auf 0 Hz und dezimiert ihn auf die Rate aus OnAirs Tabelle, bzw. gibt das
+ganze Band weiter.
+
+### Fehlerbehebung
+
+| Problem in OnAir | Ursache | Behebung | Vorher | Nachher |
+|---|---|---|---|---|
+| Phasenrauschmesser zeigt auf einem sauberen Träger Nebenlinien alle 16 kHz und einen zu hohen Boden; alle Messgeräte mit großer FFT betroffen | `fftx` rechnete die Drehfaktoren schrittweise in `float` (`w *= wl`); nach 2^17 Schritten ist der Fehler groß | Drehfaktoren in `double` gerechnet, alle 1024 Schritte neu aus cos/sin, als Tabelle | Nebenlinie −86 dBc bei 16 kHz, Boden −150 dBc/Hz | keine Linie über −157 dBc (Rechengenauigkeit), Boden −195 dBc/Hz |
+
+### Prüfung
+
+`tests/test_iq_meters.cpp` speist jedes Gerät mit einem künstlichen IQ-Signal bekannter Eigenschaften (1,024 MS/s, wie vom Stick
+in 10-ms-Blöcken) und vergleicht:
+
+| Gerät | Signal | Erwartet | Gemessen |
+|---|---|---|---|
+| Frequenzgenauigkeit | Träger +37,5 Hz neben der Abstimmung | +37,5 Hz | +37,50 Hz |
+| Belegte Bandbreite | 51 Töne in ±10 kHz | ≈ 20 kHz | 20,06 kHz |
+| Crest-Faktor | Träger / Gaußrauschen | 0 dB / CCDF 1 % 6,6 dB | 0,00 / 6,6 dB |
+| FM-SINAD | 1 kHz, 3 kHz Hub | Ton 1000 Hz, Hub 3,00 kHz | 1000 Hz, 3,00 kHz, > 30 dB |
+| NFM-Hub und CTCSS | 2 kHz Sprache + 88,5 Hz mit 500 Hz | 88,5 Hz, 500 Hz, 2,0 kHz | erkannt, innerhalb der Toleranz |
+| SSB-Sendertest | Zweiton mit IMD3 −30 dB | −30 dB | −30 dB (±1,5) |
+| SDR-Eingangszustand | 1 dB IQ-Verstärkungsfehler | 1,0 dB | 1,0 dB |
+| Dauerträger | 3 Träger | 3 | 3 |
+| Burst-Finder | 5-ms-Burst alle 0,5 s | 0,500 s | 0,500 s |
+| Datenstrom-Aussetzer | alle 0,7 s ein Abtastwert weniger | 5 Lücken | 5 |
+| Stromleitungs-Störer | 100 Impulse/s | 100 Hz, Stromleitung | 100,00 Hz |
+| Frequenzspringer | 10 Kanäle, 25 kHz, 100 Sprünge/s | 100/s, 25 kHz | 100,0/s, 25,02 kHz |
+| Kanalbelegung | 1 s von 4 s belegt | 25 % | 26,2 % |
+| Intermodulation | 2·f1−f2, kubisch zu den Signalen | folgt dem Gesetz | Steigung 1,00, Korrelation 1,00 |
+| Nebenwellen und Spiegel | Spiegel 35 dB darunter | 1 Spiegel, 35 dB | 35 dB |
+| Spektrale Kurtosis | gepulster Störer + Dauerträger | beide | beide |
+| Rauschboden-Logger | gleichmäßiges Rauschen | nichts erhöht | 0 von 16 |
+| Modulationsqualität | QPSK 25 kBd, ~30 dB | QPSK, 25 kBd | QPSK, 25 000 Bd, MER 27 dB |
+| Phasenrauschen | Random-Walk-Phase | −20 dB je Dekade | −89,7 / −109,7 dBc/Hz |
+| Sender-Frequenzstabilität | Einschwingen von +300 Hz | Anfang > 100 Hz, Ende ≈ 0 | +151 / 0 Hz |
+| Sendezeit-Logger | 2 s an, 3 s aus | 4 Aussendungen | 4 |
+| Rauschzahl (Y-Faktor) | Rauschsprung 3 dB | Y = 3,0 dB | 3,00 dB |

@@ -3,7 +3,7 @@
 Ein Funk-Baukasten für Windows: Bausteine (Module) aus [OnAir](https://github.com/adswill/OnAir) werden in einem „Rack“ eingesetzt
 und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Filterkette → Lautsprecher.
 
-**Stand: Stufe 3** – Rack mit Filtern, Audio-Werkzeugen und RTL-SDR-Empfang. SDR-Werkzeuge, MIDI und Decoder folgen (siehe Strategiepapier).
+**Stand: Stufe 4, erstes Paket** – Rack mit Filtern, Audio-Werkzeugen, RTL-SDR-Empfang und 22 IQ-Messgeräten und Störungssuchern. Spektrum-Analysator, Signal-Werkbank, MIDI und Decoder folgen (siehe Strategiepapier).
 
 ## Module
 
@@ -27,6 +27,18 @@ und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Fi
 | AFSK-Analyse | Werkzeug | Mark-/Space-Ton, Twist und Pegel von 1200-Baud-Packet (APRS) im FM-Ton (aus OnAir) |
 | Lautsprecher | Ziel | Ausgabe auf Lautsprecher oder Kopfhörer, mit Lautstärke und Stummschaltung |
 | Aufnahme | Ziel | WAV-Datei (16 Bit oder 32 Bit Gleitkomma, Stereo oder Mono) in `Musik\Signalwerk` |
+
+### Messgeräte und Störungssuche für IQ (aus OnAir)
+
+Jedes ist ein eigenes Modul mit IQ-Eingang und -Ausgang; es reicht das IQ unverändert weiter und kann hinter einen Spektrum-Explorer
+gehängt werden. Kanal-Messgeräte stellen sich per Klick im Explorer auf eine Frequenz ein; Band-Messgeräte werten das ganze IQ-Band aus
+(oder, abschaltbar, einen Ausschnitt). Alle zeigen eine Überschrift, eine Wertetabelle und einen Verlauf mit Uhrzeit.
+
+| Messgeräte | Störungssuche |
+|---|---|
+| Modulationsqualität (MER/EVM), Frequenzgenauigkeit (Hz, ppm, Drift, Allan), Sendezeit-Logger, SDR-Eingangszustand, Phasenrauschen, SSB-Sendertest (IMD), FM-SINAD, Rauschzahl (Y-Faktor), Rauschboden-Logger, NFM-Hub und CTCSS, Sender-Frequenzstabilität, Crest-Faktor (PAPR/CCDF), belegte Bandbreite, SDR-Datenstrom-Aussetzer | Stromleitungs-Störer, Kanalbelegung, Intermodulation, Nebenwellen und Spiegel, Frequenzspringer, Dauerträger (Birdies), Burst-Finder, spektrale Kurtosis |
+
+Dazu die drei Audio-Messgeräte CW-Tastqualität, FSK- und AFSK-Analyse (Menü „Messgeräte“).
 
 Werkzeuge und die Aufnahme reichen den Ton unverändert weiter – man kann sie an jeder Stelle der Kette einhängen.
 
@@ -57,7 +69,7 @@ Hat ein anderes SDR-Programm den Stick offen, kann Signalwerk ihn nicht öffnen 
 
 ## Bedienung
 
-- **Module hinzufügen:** oben „+ Modul“.
+- **Module hinzufügen:** oben „+ Modul“, dann die Gruppe (Quellen, Signalbearbeitung, Werkzeuge, Messgeräte, Störungssuche, Ziele).
 - **Verbinden:** vom Ausgang (rechts am Modul) zum Eingang (links am nächsten Modul) ziehen. Ein Ausgang kann mehrere Eingänge speisen.
 - **Kabel lösen:** den Eingang anklicken – das Kabel hängt dann an der Maus und kann woanders eingesteckt werden.
 - **Einstellungen:** Modul anklicken, rechts erscheinen seine Regler.
@@ -88,7 +100,7 @@ GitHub Actions baut bei jeder Änderung unter Windows und Linux und veröffentli
 - `app/modules/` – die Module; `registry.cpp` listet sie
 - `app/ui/` – Oberfläche (Dear ImGui): Arbeitsfläche, Inspektor, Bedienelemente
 - `tools/preview.cpp` – zeichnet die Oberfläche ohne Bildschirm als PNG
-- `tests/` – Tests der Filter, des Racks, der Werkzeuge und des Empfängers
+- `tests/` – Tests der Filter, des Racks, der Werkzeuge, des Empfängers und der IQ-Messgeräte
 
 ## Lizenz
 

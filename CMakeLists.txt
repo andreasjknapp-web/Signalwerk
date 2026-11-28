@@ -27,7 +27,8 @@ endif()
 add_library(swdsp STATIC
   lib/src/audio_cleanup.cpp lib/src/audio_control.cpp lib/src/neural_nr.cpp lib/src/am_proc.cpp
   lib/src/tones_proto.cpp lib/src/noise_blanker.cpp lib/src/dsp_compat.cpp lib/src/exact_resampler.cpp lib/src/iq_dsp.cpp
-  lib/src/x40/x40_cwkeying.cpp lib/src/x40/x40_fskan.cpp lib/src/x40/x40_afsk.cpp)
+  lib/src/x40/x40_cwkeying.cpp lib/src/x40/x40_fskan.cpp lib/src/x40/x40_afsk.cpp
+  lib/src/x40/x40_evm.cpp lib/src/x40/x40_freqacc.cpp lib/src/x40/x40_pttlog.cpp lib/src/x40/x40_inputhealth.cpp lib/src/x40/x40_phasenoise.cpp lib/src/x40/x40_ssbtest.cpp lib/src/x40/x40_sinad.cpp lib/src/x40/x40_yfactor.cpp lib/src/x40/x40_noisefloor.cpp lib/src/x40/x40_nfmdev.cpp lib/src/x40/x40_txstability.cpp lib/src/x40/x40_papr.cpp lib/src/x40/x40_occbw.cpp lib/src/x40/x40_glitch.cpp lib/src/x40/x40_plnoise.cpp lib/src/x40/x40_occupancy.cpp lib/src/x40/x40_intermod.cpp lib/src/x40/x40_spur.cpp lib/src/x40/x40_hop.cpp lib/src/x40/x40_birdie.cpp lib/src/x40/x40_burst.cpp lib/src/x40/x40_speckurt.cpp)
 target_include_directories(swdsp PUBLIC lib/include lib/src/x40)
 target_link_libraries(swdsp PUBLIC rnnoise)
 

@@ -142,10 +142,18 @@ int main(int argc, char** argv) {
         rack.connect(cl->id, 0, sp->id, 0, nullptr);
         sw::receiverSetForTest(rx, 1, 7.1e6 - 20000);
         sw::explorerClick(ex, 7.1e6 + 50000);
+        if (std::string(argv[5]) == "iqmeter") {   // stage 4: two instruments after the explorer
+            sw::Module* fa = rack.add("iq_freqacc", 275, 300);
+            sw::Module* bi = rack.add("iq_birdie", 520, 400);
+            rack.connect(ex->id, 0, fa->id, 0, nullptr);
+            rack.connect(nb->id, 0, bi->id, 0, nullptr);
+            sw::iqMeterSetFreq(fa, 7.1e6 + 10000);
+            for (auto& f : fa->fields()) if (f.key == "folgt_klicks") f.set("0");
+        }
         if (std::string(argv[5]) == "iqbig") for (auto& f : ex->fields()) if (f.key == "grosses_fenster") f.set("1");
     }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
-    for (int i = 0; i < 400; i++) rack.processBlock();   // 4 s of signal
+    for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal
 
     for (int f = 0; f < 140; f++) {   // enough frames for a waterfall
         io.MousePos = ImVec2(-1, -1);

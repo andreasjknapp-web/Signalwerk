@@ -5,7 +5,8 @@
 namespace sw {
 
 const std::vector<ModuleInfo>& moduleTypes() {
-    static const std::vector<ModuleInfo> list = {
+    static const std::vector<ModuleInfo> list = [] {
+        std::vector<ModuleInfo> v = {
         {"audio_in", "Audioeingang", "Quellen", "Ton von einem Aufnahmegerät: Line-In (z. B. KW-Radio), Mikrofon, USB-Soundkarte, virtuelles Audiokabel.", makeAudioIn},
         {"loopback_in", "Ton abgreifen", "Quellen", "Nimmt auf, was ein Ausgabegerät abspielt (z. B. das SDR-Programm auf HDMI oder einem Headset). Nur Windows.", makeLoopbackIn},
         {"test_signal", "Testsignal", "Quellen", "Erzeugt Töne, Rauschen oder sprachähnlichen Ton mit Störungen – zum Ausprobieren einer Kette ohne Radio.", makeTestSignal},
@@ -19,12 +20,18 @@ const std::vector<ModuleInfo>& moduleTypes() {
         {"control", "Filterkette", "Signalbearbeitung", "Hoch-/Tiefpass, Kerbe, Equalizer, De-Emphasis, AGC, Klarifier, Squelch mit CTCSS/DCS.", makeControl},
         {"spectrum", "Spektrum und Wasserfall", "Werkzeuge", "Zeigt Spektrum und Wasserfall des Tons und reicht ihn unverändert weiter.", makeSpectrum},
         {"level_meter", "Pegelmesser", "Werkzeuge", "Spitze, RMS, Crest-Faktor, Übersteuerung und Gleichanteil je Kanal; reicht den Ton unverändert weiter.", makeLevelMeter},
-        {"cw_keying", "CW-Tastqualität", "Werkzeuge", "Tempo, Strich/Punkt-Verhältnis, Pausen, Gewicht, Flanken und Chirp einer CW-Aussendung (aus OnAir).", makeCwKeying},
-        {"fsk_analysis", "FSK-Analyse", "Werkzeuge", "Schrittrate, Shift, Stufen und Modulationsindex einer FSK-Aussendung im Ton, z. B. RTTY (aus OnAir).", makeFskAnalysis},
-        {"afsk_analysis", "AFSK-Analyse", "Werkzeuge", "Mark-/Space-Ton, Twist und Pegel von 1200-Baud-Packet (APRS) im FM-Ton (aus OnAir).", makeAfskAnalysis},
+        {"cw_keying", "CW-Tastqualität", "Messgeräte", "Tempo, Strich/Punkt-Verhältnis, Pausen, Gewicht, Flanken und Chirp einer CW-Aussendung (aus OnAir).", makeCwKeying},
+        {"fsk_analysis", "FSK-Analyse", "Messgeräte", "Schrittrate, Shift, Stufen und Modulationsindex einer FSK-Aussendung im Ton, z. B. RTTY (aus OnAir).", makeFskAnalysis},
+        {"afsk_analysis", "AFSK-Analyse", "Messgeräte", "Mark-/Space-Ton, Twist und Pegel von 1200-Baud-Packet (APRS) im FM-Ton (aus OnAir).", makeAfskAnalysis},
+        };
+        addIqMeterTypes(v);   // Messgeräte and Störungssuche for IQ
+        const std::vector<ModuleInfo> targets = {
         {"speaker", "Lautsprecher", "Ziele", "Gibt den Ton auf einem Ausgabegerät aus: Lautsprecher, Kopfhörer.", makeSpeaker},
         {"recorder", "Aufnahme", "Ziele", "Nimmt den Ton als WAV-Datei auf (16 Bit oder 32 Bit Gleitkomma) und reicht ihn weiter.", makeRecorder},
-    };
+        };
+        v.insert(v.end(), targets.begin(), targets.end());
+        return v;
+    }();
     return list;
 }
 

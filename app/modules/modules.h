@@ -26,6 +26,11 @@ Module* makeIqTestSignal();
 Module* makeIqNoiseBlanker();
 Module* makeReceiver();
 Module* makeIqExplorer();
+void addIqMeterTypes(std::vector<ModuleInfo>& v);   // the 22 IQ instruments and interference finders (iq_meters.cpp)
+std::string iqMeterHeadline(Module* m);
+std::vector<std::pair<std::string, std::string>> iqMeterFacts(Module* m);
+std::vector<std::string> iqMeterRows(Module* m);
+void iqMeterSetFreq(Module* m, double hz);
 
 // where the receivers listen: they publish it every frame, spectrum explorers draw it (UI thread)
 struct RxMark {
