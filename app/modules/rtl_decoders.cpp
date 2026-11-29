@@ -637,7 +637,7 @@ public:
         ch |= ui::toggle("##de", &german_);
         ImGui::SameLine(); ui::help("Liest [ \\ ] { | } ~ als Ä Ö Ü ä ö ü ß (deutscher Zeichensatz der Funkrufdienste).");
         hint("Den Stick etwa 50 kHz neben die Frequenz stellen: in der Bandmitte liegt eine Störspitze.");
-        hint("Hinweis: Funkrufe sind oft nicht öffentlich. Nach § 5 TTDSG dürfen Inhalte, die nicht für einen bestimmt sind, nicht weitergegeben oder verwertet werden. Amateurfunk (DAPNET) ist offen.");
+        hint("Hinweis: Funkrufe sind oft nicht öffentlich. Nach § 5 TDDDG (früher TTDSG) dürfen Inhalte, die nicht für einen bestimmt sind, nicht weitergegeben oder verwertet werden. Amateurfunk (DAPNET) ist offen.");
     }
     std::string saveText() override {
         std::lock_guard<std::mutex> lk(mu_);
