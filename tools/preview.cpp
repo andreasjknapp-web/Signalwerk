@@ -2,6 +2,7 @@
 // Signalwerk: draws the main window into a PNG without a screen (for checking the layout on a build machine). The default chain runs
 // with the test signal in place of the audio input, so boxes, levels and the spectrum show real values.
 // Usage: signalwerk_preview out.png [width height [selected-module-type]]
+#include "ui/map_view.h"
 #include "core/rack.h"
 #include "modules/modules.h"
 #include "dect2/marine/marine_fax.h"
@@ -287,6 +288,53 @@ int main(int argc, char** argv) {
         }
         if (std::string(argv[5]) == "rtlbig") for (auto& f : ai->fields()) if (f.key == "grosses_fenster") f.set("1");
     }
+    // ADS-B in detail: own position Frankfurt, aircraft moving for two minutes (tracks), one with squawk 7700; argv[6] = the tab
+    if (argc > 5 && std::string(argv[5]) == "adsbmap") {
+        rack.clear();
+        sw::Module* st = rack.add("rtl_sdr", 30, 50);
+        sw::Module* ad = rack.add("adsb", 275, 50);
+        rack.connect(st->id, 0, ad->id, 0, nullptr);
+        sw::adsbTestReference(ad, 50.03, 8.57);
+        const double rate = 2.0e6;
+        dect2::AdsbMixer mix(rate, 2.0);
+        dect2::AdsbNoise noise(rate, 2.0, 22, 0.1, 7);
+        struct Ac { uint32_t icao; const char* call; int alt, vr; double lat, lon, spd, trk; int sq; };
+        const Ac acs[] = {{0x3C6586, "DLH4AB", 36000, 0, 50.30, 7.90, 450, 100, 0},  {0x4B1815, "SWR12K", 24000, -1280, 49.60, 9.30, 410, 320, 0},
+                          {0x3C4DC3, "DLH9TK", 7800, -960, 49.95, 8.20, 250, 75, 0},  {0x400A2B, "EZY73GL", 38000, 0, 50.60, 8.00, 470, 130, 0},
+                          {0x3C66E9, "CFG5KW", 12500, 1920, 50.00, 8.70, 320, 250, 0}, {0x484C51, "KLM18T", 31000, 0, 50.70, 9.60, 440, 220, 7700},
+                          {0x3C5EF8, "DLH2CW", 4200, -700, 50.12, 8.95, 200, 255, 0},  {0x440CE1, "AUA121", 33000, 0, 49.45, 7.70, 455, 40, 0},
+                          {0xA1B2C3, "UAL926", 35000, 0, 50.95, 8.30, 480, 290, 0}};
+        const double T = 120;
+        std::vector<dect2::AdsbTx> txs;
+        int k = 0;
+        for (double t = 0.05; t < T; t += 0.5) {
+            for (const Ac& a : acs) {
+                const double hd = a.trk * 3.14159265358979 / 180, d = a.spd * 1.852 * t / 3600;   // km flown
+                const double lat = a.lat + d * std::cos(hd) / 111.2, lon = a.lon + d * std::sin(hd) / (111.2 * std::cos(a.lat * 3.14159265358979 / 180));
+                const int alt = a.alt + (int)(a.vr * t / 60);
+                dect2::AdsbTx tx; tx.amp = 0.1f;
+                const int kind = k % 6;
+                if (kind == 0) tx.frame = dect2::adsb::encodeIdentification(a.icao, 5, 4, a.alt < 10000 ? 2 : 3, a.call);
+                else if (kind == 3) tx.frame = dect2::adsb::encodeVelocity(a.icao, 5, a.spd, a.trk, a.vr, true, 175);
+                else if (kind == 5) tx.frame = a.sq ? dect2::adsb::encodeAircraftStatus(a.icao, 5, 1, a.sq) : dect2::adsb::encodeTargetState(a.icao, 5, (alt / 1000) * 1000 + 1000, 1013.0, a.trk, 9);
+                else tx.frame = dect2::adsb::encodeAirbornePosition(a.icao, 5, 11, alt, false, kind == 2 || kind == 4, lat, lon);
+                tx.t = t + 0.011 * (&a - acs);
+                txs.push_back(tx);
+            }
+            k++;
+        }
+        for (auto& tx : txs) mix.add(tx);
+        sw::Signal in, out;
+        in.type = out.type = sw::PortType::IQ;
+        in.iq.reserve(sw::kIqMax); out.iq.reserve(sw::kIqMax);
+        in.iqRate = rate; in.centreHz = 1090e6; in.silent = false;
+        in.iq.resize((size_t)(rate / 100));
+        for (int b = 0; b < (int)(T * 100); b++) { mix.render(in.iq.data(), in.iq.size()); noise.add(in.iq.data(), in.iq.size()); const sw::Signal* ins[1] = {&in}; ad->process(ins, &out); if (b % 50 == 49) sw::rtlDecoderSync(ad); }
+        sw::rtlDecoderSync(ad);
+        const int tab = argc > 6 ? std::atoi(argv[6]) : 1;
+        sw::adsbTestSelect(ad, tab == 4 ? 0x484C51 : 0x3C6586, 8, tab);
+        for (auto& f : ad->fields()) if (f.key == "grosses_fenster") f.set("1");
+    }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal
 
@@ -306,6 +354,7 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < img.size(); i++) px[i] = (unsigned char)std::clamp(img[i] * 255.f + 0.5f, 0.f, 255.f);
     stbi_write_png(outPath, W, H, 3, px.data(), W * 3);
     std::printf("wrote %s (%dx%d)\n", outPath, W, H);
+    sw::map::shutdown();   // the tile downloader
     ImGui::DestroyContext();
     return 0;
 }

@@ -19,8 +19,8 @@ int flagIndex(unsigned f) { int i = 0; while (f > 1) { f >>= 1; i++; } return i;
 // What a finding costs, the order of AdsbTrustFlag
 const int kPenalty[7] = {55, 25, 45, 40, 25, 45, 35};
 const char* const kReason[7] = {
-    "much louder than aircraft at that range", "much weaker than aircraft at that range", "claimed position is beyond the radio horizon",
-    "position jumps", "claimed speed does not match the positions", "registration callsign does not match the address", "same callsign on another address far away",
+    "viel lauter als Flugzeuge in dieser Entfernung", "viel leiser als Flugzeuge in dieser Entfernung", "Position liegt hinter dem Funkhorizont",
+    "Position springt", "Geschwindigkeit passt nicht zu den Positionen", "Kennzeichen als Rufzeichen passt nicht zur Adresse", "gleiches Rufzeichen unter anderer Adresse weit entfernt",
 };
 std::string squeeze(const std::string& s) {
     std::string o;

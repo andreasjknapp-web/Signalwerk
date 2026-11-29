@@ -222,3 +222,19 @@ Decoder-Thread (ein langsamer Decoder hält das Rack nie auf; verworfene Abtastw
 aus OnAirs Testsendern: zwei Flugzeuge mit Rufzeichen, Höhe und Position (2,4 MS/s, Rauschen); OnAirs AIS-Szene mit gut zehn Schiffen,
 Landstation und Seezeichen (alle mit Position, die meisten mit Namen); der APRS-Zyklus (alle Rahmen); ein POCSAG-1200-Funkruf mit
 „Grüße … schön“; drei Funksensoren (Nexus, LaCrosse, Bresser 6-in-1) mit ihren Werten. Dazu: Stick auf falscher Frequenz wird gemeldet.
+
+## Signalwerk Paket 6c: ADS-B ausgebaut
+
+Die Daten lieferte OnAirs ADS-B-Empfänger schon; neu ist, was Signalwerk davon zeigt (`app/modules/rtl_decoders.cpp`, `app/ui/map_view.cpp`):
+
+- **Karte** (`map_view`): Web-Mercator, OpenStreetMap-Kacheln über WinHTTP (zwei gleichzeitig, eindeutige Kennung, nach 403/429 keine Anfragen mehr),
+  zwischengespeichert, mit stb_image dekodiert; ohne Kacheln OnAirs grober Weltumriss (`worldlow.h`). Flugzeuge als Pfeile in Höhenfarben,
+  Spuren, Namen mit Flugfläche, Reichweitenringe und Empfangsbereich um den eigenen Standort, Klick wählt, Ziehen/Rad verschiebt/zoomt.
+- **Detailbereich** je Flugzeug, **Wetter**-, **Reichweiten**- und **Warnungs**-Reiter; Länder, Flugzeugklassen, Notfälle, TCAS-Texte und die
+  Gründe des Vertrauenswerts (`adsb_trust.cpp`) auf Deutsch.
+
+### Prüfung
+
+`tests/test_map_view.cpp`: Web Mercator in beide Richtungen (auch an den Rändern, Zoom 3–15), Frankfurt in Kachel 8/134/86, Abstände in km,
+eine Kachel aus dem Zwischenspeicher dekodiert (ohne Netz). `tests/test_rtl_decoders.cpp`: mit eigenem Standort Entfernung und Richtung
+eines nach Osten fliegenden Flugzeugs (20 km, 67°), seine Spur und die gezählten Positionen der Reichweite.

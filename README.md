@@ -55,7 +55,7 @@ Frequenz per Klick. Liegt die Frequenz nicht im IQ-Band, meldet das Modul es (ro
 
 | Decoder | Stick | Was er zeigt |
 |---|---|---|
-| ADS-B (Flugzeuge) | 1090 MHz, mindestens 2 MS/s | Adresse, Rufzeichen, Squawk, Höhe, Geschwindigkeit, Kurs, Steigrate, Position; mit eigenem Standort auch Entfernung und Richtung |
+| ADS-B (Flugzeuge) | 1090 MHz, mindestens 2 MS/s | Tabelle; **Karte** (OpenStreetMap, zwischengespeichert) mit Spuren in Höhenfarben, Reichweitenringen und Empfangsbereich; **Details** je Flugzeug (Land, Kennzeichen, Klasse, GPS-Höhe, Fahrt, Mach, eingestellte Höhe/Kurs, QNH, Querlage, Genauigkeit, Vertrauen); **Wetter** aus der Luft (Wind, Temperatur, Druck, Turbulenz); **Reichweite** nach Richtung und Höhe; **Warnungen** (Notfall-Squawks, TCAS-Ausweichmanöver, zweifelhafte Flugzeuge) |
 | AIS (Schiffe) | etwa 162,0 MHz | beide Kanäle gleichzeitig: MMSI, Name, Rufzeichen, Schiffsart, Status, Position, Fahrt, Kurs, Ziel |
 | APRS | 50 kHz neben 144,800 MHz | Rahmen mit Uhrzeit und Klartext, Stationsliste mit Position und Kommentar |
 | POCSAG / FLEX | 50 kHz neben dem Kanal (DAPNET 439,9875 MHz) | Funkrufe mit RIC, Art und Text, deutsche Umlaute |

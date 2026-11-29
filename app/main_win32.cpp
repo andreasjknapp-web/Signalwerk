@@ -2,6 +2,7 @@
 // Signalwerk: the Windows program. A Win32 window with Direct3D 11, Dear ImGui on top (based on Dear ImGui's example_win32_directx11, MIT).
 #include <windows.h>
 #include <algorithm>
+#include "ui/map_view.h"
 #include "core/devices.h"
 #include "core/rack.h"
 #include "ui/rack_ui.h"
@@ -205,6 +206,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
 
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
+    sw::map::shutdown();   // the tile downloader
     ImGui::DestroyContext();
     cleanupDevice();
     DestroyWindow(hwnd);

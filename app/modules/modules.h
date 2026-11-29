@@ -66,6 +66,9 @@ void rtlDecoderSync(Module* m);                 // tests: wait until the queued 
 std::string rtlDecoderText(Module* m);          // tests: what was decoded
 void rtlDecoderSetFreq(Module* m, double hz);
 void ismTestRealtime(Module* m, bool on);
+void adsbTestReference(Module* m, double lat, double lon);
+bool adsbTestInfo(Module* m, uint32_t icao, double* distKm, double* bearing, int* trackPoints, unsigned long long* positions);
+void adsbTestSelect(Module* m, uint32_t icao, int zoom, int tab = -1);   // tab 0 table, 1 map, 2 weather, 3 range, 4 warnings
 void addIqMeterTypes(std::vector<ModuleInfo>& v);   // the 22 IQ instruments and interference finders (iq_meters.cpp)
 std::string iqMeterHeadline(Module* m);
 std::vector<std::pair<std::string, std::string>> iqMeterFacts(Module* m);

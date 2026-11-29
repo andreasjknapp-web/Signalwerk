@@ -69,6 +69,28 @@ int main(int argc, char** argv) {
         const std::string s = rtlDecoderText(m.get());
         std::printf("ADS-B: %s\n%s", m->status().c_str(), s.c_str());
         CHECK(has(s, "3C6586|DLH4AB|36000|1|50.1") && has(s, "4B1815|SWR12K|24000|1|49.7"), "ADS-B: aircraft not decoded with call sign, altitude and position");
+        // with the own position (Frankfurt): distance and direction, the track for the map, the range statistics
+        std::unique_ptr<Module> r{makeAdsb()};
+        adsbTestReference(r.get(), 50.03, 8.57);
+        dect2::AdsbMixer mix2(rate, 2.0);
+        dect2::AdsbNoise noise2(rate, 2.0, 18, 0.1, 8);
+        double t2 = 0.05;
+        for (int k = 0; k < 60; k++) {
+            dect2::AdsbTx tx;
+            tx.amp = 0.1f;
+            const int kind = k % 4;
+            if (kind == 0) tx.frame = dect2::adsb::encodeIdentification(0x3C6586, 5, 4, 3, "DLH4AB");
+            else if (kind == 3) tx.frame = dect2::adsb::encodeVelocity(0x3C6586, 5, 450, 90, 0, false, 0);
+            else tx.frame = dect2::adsb::encodeAirbornePosition(0x3C6586, 5, 11, 36000, false, kind == 2, 50.10, 8.60 + k * 0.004);   // flying east
+            tx.t = t2; mix2.add(tx); t2 += 0.25;
+        }
+        run(r.get(), t2 + 0.2, rate, 1090e6, [&](cf32* x, size_t n) { mix2.render(x, n); noise2.add(x, n); });
+        double dist = 0, brg = 0; int trk = 0; unsigned long long pos = 0;
+        CHECK(adsbTestInfo(r.get(), 0x3C6586, &dist, &brg, &trk, &pos), "ADS-B with reference: aircraft missing");
+        // the last position about 50.10 N, 8.83 E; from 50.03 N, 8.57 E that is about 20 km to the east-north-east (67 degrees)
+        std::printf("  with reference: %.1f km at %.0f deg, %d track points, %llu positions counted\n", dist, brg, trk, pos);
+        CHECK(dist > 17 && dist < 23 && brg > 60 && brg < 75, "ADS-B: distance %.1f km / bearing %.0f deg wrong", dist, brg);
+        CHECK(trk >= 2 && pos >= 10, "ADS-B: track %d points, %llu positions counted", trk, pos);
         // the stick on the wrong frequency is shown as a problem
         std::unique_ptr<Module> w{makeAdsb()};
         run(w.get(), 0.1, rate, 1000e6, [&](cf32* x, size_t n) { for (size_t i = 0; i < n; i++) x[i] = cf32(); });

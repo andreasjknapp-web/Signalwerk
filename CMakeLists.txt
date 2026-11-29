@@ -107,12 +107,13 @@ file(GLOB SW_MODULES CONFIGURE_DEPENDS app/modules/*.cpp)
 add_library(swapp STATIC
   app/core/rack.cpp app/core/devices.cpp app/core/miniaudio_impl.c app/core/audio_decode.cpp
   ${SW_MODULES}
-  app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp
+  app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp app/ui/map_view.cpp
   ${GEN}/fonts_embedded.cpp)
 target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
+target_include_directories(swapp PRIVATE third_party/stb)
 target_link_libraries(swapp PUBLIC swdec swdsp imgui rtlsdr)
 if(WIN32)
-  target_link_libraries(swapp PUBLIC winmm)
+  target_link_libraries(swapp PUBLIC winmm winhttp)
 else()
   find_package(Threads REQUIRED)
   target_link_libraries(swapp PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
@@ -134,6 +135,7 @@ file(GLOB SW_TESTS CONFIGURE_DEPENDS tests/test_*.cpp tests/onair/test_*.cpp)   
 foreach(t ${SW_TESTS})
   get_filename_component(name ${t} NAME_WE)
   add_executable(${name} ${t})
+  target_include_directories(${name} PRIVATE third_party/stb)
   target_link_libraries(${name} PRIVATE swapp)
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
