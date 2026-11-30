@@ -12,7 +12,9 @@ namespace sw {
 struct AppSettings {
     int bufferMs = 40;
     bool autoStart = false;
-    bool startDefault = true;   // start with the standard chain ("Werkseinstellungen"), not the last one
+    bool startDefault = true;
+    bool rigOn = false, rigAny = false;   // the rigctl server (WSJT-X, fldigi ...); rigAny: reachable from the network, not only this computer
+    int rigPort = 4532, rigTarget = 0;    // rigTarget: the module id (0 = the first receiver)   // start with the standard chain ("Werkseinstellungen"), not the last one
     std::string chainName = "Meine Kette";
     int winW = 1440, winH = 900;
 };
@@ -25,6 +27,8 @@ std::vector<std::string> listChains();          // names of the saved chains (wi
 
 class RackUi {
 public:
+    void rigService();   // rigctl: the target module, the queued commands (every frame)
+    std::string rigErr_;
     RackUi(Rack& rack, AppSettings& settings);
     void draw();
     void autosave(double now);                  // saves the working chain a few seconds after a change

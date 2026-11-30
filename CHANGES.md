@@ -291,3 +291,11 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 - Die letzte Sitzung geht nicht verloren: sie wird beim Start als `vorherige_sitzung.swk` aufgehoben und lässt sich unter Kette → „Vorherige Sitzung laden“ zurückholen.
 - Unverändert bleiben die Stick-Einstellungen (Name, ppm, Bias-T), die gemerkten Verstärkungen und die gespeicherten Ketten.
 - Prüfung: `tests/test_start_default.cpp`.
+
+## Übernommen aus SDRangel (Stufe 8)
+
+- `third_party/wdsp`: WDSP von Warren Pratt (NR0V) in der Fassung von SDRangel (GPL-3.0): EMNR (NR2), ANR (NR1), ANF und WCPAGC unverändert;
+  `fftw3.h` ist ein kleiner Ersatz (Radix-2-FFT, sonst direkte DFT), damit FFTW nicht mitgebaut werden muss; `export.h` setzt `WDSP_API` leer.
+- rigctl-Server: Protokoll wie SDRangels `rigctlserver`, ergänzt um `\dump_state` (in der Form von gqrx), `\chk_vfo`, VFO, PTT und Split,
+  damit WSJT-X und fldigi sich ohne Fehlermeldung verbinden.
+- Frequenz-Scanner: Ablauf nach SDRangels „Frequency Scanner“ (Kanäle im Band gleichzeitig messen, sonst Band weiterschieben), eigene Umsetzung.

@@ -18,9 +18,11 @@ und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Fi
 | Datei abspielen | Quelle | WAV, FLAC oder MP3 (auf 48 kHz umgerechnet), mit Position, Endlos und Pegel |
 | Störaustaster | Signalbearbeitung (IQ) | Blendet Störspitzen im ganzen IQ-Band aus (aus OnAir) |
 | Allgemeiner Empfänger | Signalbearbeitung (IQ → Ton) | AM mit dem AM-Prozessor (Synchrondemodulator, Seitenbandwahl, Rauschminderung, Kerben), USB, LSB, CW, NFM, WFM; Breite, AGC, Rauschsperre, Störaustaster (aus OnAir) |
+| Rauschminderung (WDSP) | Signalbearbeitung | NR2 (spektral, mit Nachfilter gegen „Musical Noise“), NR1 (adaptiv), automatische Kerbe gegen Pfeiftöne, AGC mit Haltezeit – die Rauschminderung der OpenHPSDR-Funkgeräte, für SSB und AM (WDSP von NR0V, aus SDRangel) |
 | Klangbereinigung | Signalbearbeitung | Rauschminderung, KI-Rauschentferner, Pfeiftöne, Sprach-EQ, De-Esser, Rauschsperre, Pegelausgleich |
 | Filterkette | Signalbearbeitung | Hoch-/Tiefpass, Kerbe, Equalizer, De-Emphasis, AGC, Klarifier, Squelch mit CTCSS/DCS |
 | Spektrum-Explorer | Werkzeug (IQ) | Spektrum und Wasserfall des IQ-Bands mit den Kanälen der Empfänger; Klick stimmt ab, Mausrad zoomt, rechte Maustaste verschiebt; großes eigenes Fenster |
+| Frequenz-Scanner | Werkzeug (IQ) | Geht eine Kanalliste („145500 Anruf 2 m“) oder einen Bereich mit Schrittweite durch und hält bei Signalen über der Rauschsperre; der Empfänger dahinter wird auf den Treffer gestellt. Kanäle im IQ-Band werden alle gleichzeitig gemessen, außerhalb stellt der Scanner das SDR abschnittsweise nach. Nachlaufzeit, „Weiter“, Kanäle sperren, Trefferliste mit Uhrzeit, Pegel und Dauer (CSV) |
 | Spektrum-Analysator | Werkzeug (eigener Stick) | Durchläuft große Bereiche (Vorlagen: UKW, Flugfunk, 2 m, DAB+, 70 cm, ISM, PMR, SRD, Kurzwelle, alles): Spur, Max-Halten, Mittelwert, Wasserfall der Durchläufe, Liste der Signale, CSV-Export; Klick kopiert die Frequenz (aus OnAir) |
 | Signal-Werkbank | Werkzeug (IQ → Ton) | Untersucht eine Aufnahme oder einen Schnappschuss der letzten Sekunden: Spektrogramm, Auswahl mit der Maus, Messen (Bandbreiten, 99 %, Symbolrate, Bursts), Demodulieren (AM, FM, SSB, CW mit Ton zum Ausgang; ASK, FSK, AFSK, BPSK, QPSK, 8PSK, MSK, GMSK mit Augendiagramm und Konstellation), Bits umwandeln und durchsuchen, Export (aus OnAir) |
 | Spektrum und Wasserfall | Werkzeug | Spektrum und Wasserfall des Tons, im Modul und groß im Inspektor |
@@ -61,6 +63,14 @@ Das Quellmodul „SDR“ liefert IQ aus
 **Abstimmen von hinten:** Jeder Decoder am IQ hat „SDR hierher stellen“ (ADS-B: 1090 MHz und 2,4 MS/s; APRS/POCSAG 50 kHz, Sensoren 250 kHz neben
 dem Kanal, damit das Signal nicht auf der Störspitze liegt). Ein Doppelklick in einen Spektrum-Explorer stellt die Mitte des SDR dorthin.
 Alte Ketten mit dem RTL-SDR-Modul laden als SDR-Modul am USB-Stick.
+
+### rigctl-Server (für WSJT-X, fldigi, Logprogramme)
+
+Unter **Einstellungen → rigctl-Server** gibt sich Signalwerk als Funkgerät nach Hamlib aus („rigctld“, Port 4532). Im anderen Programm als
+Funkgerät **„Hamlib NET rigctl“** mit der Adresse `127.0.0.1:4532` wählen – dann liest und stellt WSJT-X, JTDX, fldigi, Log4OM, gpredict usw.
+Frequenz und Betriebsart des Allgemeinen Empfängers (oder, als Ziel gewählt, die Mitte des SDR-Moduls). Liegt die neue Frequenz außerhalb
+des IQ-Bands, wird das SDR davor mitgestellt. „aus dem Netz erreichbar“ öffnet den Port für andere Rechner. Signalwerk sendet nie: PTT wird
+angenommen, bleibt aber aus.
 
 ### RTL-SDR-Sticks
 

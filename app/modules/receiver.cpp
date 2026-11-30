@@ -4,6 +4,7 @@
 // channel filter, demodulate. The sound goes through a small buffer whose fill steers the resampler a little (the IQ source's
 // clock and the PC's clock may differ).
 #include "modules.h"
+#include "core/rigctl.h"
 #include "dect2/dsp/exact_resampler.h"
 #include "dect2/dsp/iq_dsp.h"
 #include "dect2/general/am_proc.h"
@@ -61,7 +62,7 @@ struct Cfg {
     bool amAuto = true; int amDet = 0, amBw = 0, amNr = -1, amNotch = -1; bool amEnhance = false;
 };
 
-class Receiver : public Module {
+class Receiver : public Module, public RigTarget {
 public:
     Receiver() { fifo_.assign(1 << 15, 0.f); }
     ~Receiver() override { dropRxMark(id); }
@@ -381,6 +382,42 @@ public:
     }
 
     // for tests
+    // rigctl (WSJT-X, fldigi ...): the dial is the receiver's frequency; outside the IQ band the SDR in front is moved along
+    double rigFreq() const override { return freqHz_.load(); }
+    bool rigSetFreq(double hz, std::string* why) override {
+        freqHz_.store(hz);
+        const double c = centreHz_.load(), half = rateIn_.load() * 0.45;
+        if (c > 0 && half > 0 && std::fabs(hz - c) > half - 15e3)
+            if (IqTunable* t = iqTunableFor(id)) return t->tuneTo(hz + std::min(100e3, half * 0.5), 0, why);   // the signal a little off the middle (the spike)
+        return true;
+    }
+    std::string rigMode() const override {
+        static const char* const m[] = {"AM", "USB", "LSB", "CW", "FM", "WFM"};
+        return m[std::clamp(ui_.mode, 0, (int)MCount - 1)];
+    }
+    int rigPassband() const override {
+        switch (ui_.mode) {
+        case MUsb: case MLsb: return kSsbW[std::clamp(ui_.ssbW, 0, 3)];
+        case MCw: return (int)kCwW[std::clamp(ui_.cwW, 0, 2)];
+        case MAm: return 6000;
+        case MNfm: return 12500;
+        default: return 200000;
+        }
+    }
+    bool rigSetMode(const std::string& mode, int passband) override {
+        int m = -1;
+        if (mode == "AM" || mode == "SAM" || mode == "AMS") m = MAm;
+        else if (mode == "USB" || mode == "PKTUSB" || mode == "DIGU") m = MUsb;
+        else if (mode == "LSB" || mode == "PKTLSB" || mode == "DIGL") m = MLsb;
+        else if (mode == "CW" || mode == "CWR") m = MCw;
+        else if (mode == "FM" || mode == "PKTFM") m = MNfm;
+        else if (mode == "WFM") m = MWfm;
+        if (m < 0) return false;
+        ui_.mode = m;
+        if ((m == MUsb || m == MLsb) && passband > 0) { int best = 0; for (int i = 0; i < 4; i++) if (std::abs(kSsbW[i] - passband) < std::abs(kSsbW[best] - passband)) best = i; ui_.ssbW = best; }
+        changed();
+        return true;
+    }
     void setForTest(int mode, double hz) { ui_.mode = mode; ui_.amNotch = 0; freqHz_.store(hz); changed(); }
 
 private:

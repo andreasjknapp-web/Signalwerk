@@ -8,6 +8,7 @@
 // The type id stays "rtl_sdr": chains saved with the old RTL-SDR module load as an SDR module on its USB stick.
 #include "modules.h"
 #include "core/http.h"
+#include "core/rigctl.h"
 #include "core/sticks.h"
 #include "dect2/common/ring.h"
 #include "dect2/net/kiwisdr.h"
@@ -119,7 +120,7 @@ struct KiwiList {
 };
 KiwiList& kiwiList() { static KiwiList k; return k; }
 
-class SdrModule : public Module, public IqTunable {
+class SdrModule : public Module, public IqTunable, public RigTarget {
 public:
     SdrModule() { ring_.init(1u << 21); }
     ~SdrModule() override { stop(); }
@@ -128,6 +129,9 @@ public:
     int startOrder() const override { return -1; }   // before a spectrum analyser that might want the same stick
     std::string who() const { return title.empty() ? std::string("SDR") : title; }
     std::string tunableName() const override { return who(); }
+    // rigctl: the SDR's centre (when no receiver is chosen)
+    double rigFreq() const override { return freqHz_.load(); }
+    bool rigSetFreq(double hz, std::string* why) override { return tuneTo(hz, 0, why); }
 
     // ---------------------------------------------------------------- open / close
     bool start(std::string* error) override {

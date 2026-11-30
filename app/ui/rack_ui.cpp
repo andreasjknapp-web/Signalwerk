@@ -2,6 +2,7 @@
 // Signalwerk: the main window (see rack_ui.h).
 #include "rack_ui.h"
 #include "ui/stick_ui.h"
+#include "core/rigctl.h"
 #include "core/devices.h"
 #include "modules/modules.h"
 #include "imgui_internal.h"
@@ -56,6 +57,9 @@ bool loadAppSettings(AppSettings& s) {
             if (k == "puffer_ms") s.bufferMs = std::clamp(std::stoi(v), 10, 500);
             else if (k == "autostart") s.autoStart = v == "1";
             else if (k == "start_werkseinstellung") s.startDefault = v == "1";
+            else if (k == "rigctl") s.rigOn = v == "1";
+            else if (k == "rigctl_netz") s.rigAny = v == "1";
+            else if (k == "rigctl_port") s.rigPort = std::clamp(std::stoi(v), 1, 65535);
             else if (k == "kette") s.chainName = v;
             else if (k == "fenster_b") s.winW = std::clamp(std::stoi(v), 640, 8000);
             else if (k == "fenster_h") s.winH = std::clamp(std::stoi(v), 480, 8000);
@@ -66,7 +70,7 @@ bool loadAppSettings(AppSettings& s) {
 bool saveAppSettings(const AppSettings& s) {
     std::ofstream out((fs::path(appDataDir()) / "signalwerk.ini").string(), std::ios::trunc);
     if (!out) return false;
-    out << "# Signalwerk - Einstellungen\npuffer_ms = " << s.bufferMs << "\nautostart = " << (s.autoStart ? 1 : 0) << "\nstart_werkseinstellung = " << (s.startDefault ? 1 : 0) << "\nkette = " << s.chainName
+    out << "# Signalwerk - Einstellungen\npuffer_ms = " << s.bufferMs << "\nautostart = " << (s.autoStart ? 1 : 0) << "\nstart_werkseinstellung = " << (s.startDefault ? 1 : 0) << "\nrigctl = " << (s.rigOn ? 1 : 0) << "\nrigctl_netz = " << (s.rigAny ? 1 : 0) << "\nrigctl_port = " << s.rigPort << "\nkette = " << s.chainName
         << "\nfenster_b = " << s.winW << "\nfenster_h = " << s.winH << "\n";
     return (bool)out;
 }
@@ -103,6 +107,19 @@ RackUi::RackUi(Rack& rack, AppSettings& settings) : rack_(rack), s_(settings) {
     else if (!err.empty()) notify(err);
     const auto mods = rack_.modules();
     if (!mods.empty()) selected = mods.front()->id;
+    if (s_.rigOn) { std::string e; if (!rigctl::start(s_.rigPort, s_.rigAny, &e)) { rigErr_ = e; s_.rigOn = false; } }
+}
+
+// the module rigctl talks to: the one chosen, else the first general receiver, else the first SDR
+void RackUi::rigService() {
+    RigTarget* t = nullptr;
+    std::string name;
+    Module* chosen = s_.rigTarget ? rack_.find(s_.rigTarget) : nullptr;
+    if (chosen && dynamic_cast<RigTarget*>(chosen)) { t = dynamic_cast<RigTarget*>(chosen); name = chosen->title; }
+    if (!t) for (Module* m : rack_.modules()) if (std::string(m->typeId()) == "receiver") { t = dynamic_cast<RigTarget*>(m); name = m->title; if (t) break; }
+    if (!t) for (Module* m : rack_.modules()) if ((t = dynamic_cast<RigTarget*>(m))) { name = m->title; break; }
+    rigctl::setTarget(t, name);
+    rigctl::service();
 }
 
 void RackUi::notify(const std::string& m) { message = m; messageTime = ImGui::GetTime(); }
@@ -126,6 +143,7 @@ void RackUi::saveOnExit() {
 }
 
 void RackUi::draw() {
+    rigService();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
@@ -235,6 +253,41 @@ void RackUi::topBar() {
         ui::toggle("##fresh", &s_.startDefault); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Immer mit Werkseinstellungen (Standardkette) starten");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("An: jeder Start beginnt mit der Standardkette; die letzte Sitzung lässt sich unter Kette → „Vorherige Sitzung laden“ zurückholen.\nAus: Signalwerk startet mit der zuletzt benutzten Kette.");
         if (ImGui::Button("Audiogeräte neu suchen")) Devices::get().refresh();
+        ImGui::Separator();
+        ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted("rigctl-Server (WSJT-X, fldigi, Logprogramme)"); ImGui::PopFont();
+        {
+            bool on = rigctl::running();
+            if (ui::toggle("##rig", &on)) {
+                rigErr_.clear();
+                if (on) { if (!rigctl::start(s_.rigPort, s_.rigAny, &rigErr_)) on = false; }
+                else rigctl::stop();
+                s_.rigOn = on;
+            }
+            ImGui::SameLine(); ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(on ? "an" : "aus");
+            ImGui::SameLine(); ImGui::SetNextItemWidth(90 * dpi);
+            ImGui::BeginDisabled(on);
+            ImGui::InputInt("Port##rigport", &s_.rigPort, 0);
+            s_.rigPort = std::clamp(s_.rigPort, 1, 65535);
+            ImGui::SameLine();
+            ui::toggle("##rigany", &s_.rigAny); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("aus dem Netz erreichbar");
+            ImGui::EndDisabled();
+            // which module
+            std::string cur = "automatisch (erster Empfänger)";
+            for (Module* m : rack_.modules()) if (m->id == s_.rigTarget && dynamic_cast<RigTarget*>(m)) cur = m->title;
+            ImGui::SetNextItemWidth(260 * dpi);
+            if (ImGui::BeginCombo("Ziel##rigt", cur.c_str())) {
+                if (ImGui::Selectable("automatisch (erster Empfänger)", s_.rigTarget == 0)) s_.rigTarget = 0;
+                for (Module* m : rack_.modules()) if (dynamic_cast<RigTarget*>(m)) if (ImGui::Selectable((m->title + "##" + std::to_string(m->id)).c_str(), m->id == s_.rigTarget)) s_.rigTarget = m->id;
+                ImGui::EndCombo();
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, col::dim);
+            if (on) ImGui::TextWrapped("Port %d  ·  %d Programm(e) verbunden  ·  Ziel: %s%s", s_.rigPort, rigctl::clients(), rigctl::targetName().empty() ? "keins in der Kette" : rigctl::targetName().c_str(),
+                                       rigctl::lastCommand().empty() ? "" : ("  ·  zuletzt: " + rigctl::lastCommand()).c_str());
+            else ImGui::TextWrapped("Im anderen Programm als Funkgerät „Hamlib NET rigctl“ mit Adresse 127.0.0.1:%d wählen. Signalwerk sendet nie: PTT bleibt aus.", s_.rigPort);
+            ImGui::PopStyleColor();
+            if (!rigErr_.empty()) ImGui::TextColored(col::v(col::bad), "%s", rigErr_.c_str());
+        }
         ImGui::Separator();
         ui::sticksSection();
         ImGui::EndPopup();

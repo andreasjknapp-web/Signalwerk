@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <algorithm>
 #include "ui/map_view.h"
+#include "core/rigctl.h"
 #include "core/devices.h"
 #include "core/rack.h"
 #include "ui/rack_ui.h"
@@ -207,6 +208,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     sw::map::shutdown();   // the tile downloader
+    sw::rigctl::stop();
     ImGui::DestroyContext();
     cleanupDevice();
     DestroyWindow(hwnd);

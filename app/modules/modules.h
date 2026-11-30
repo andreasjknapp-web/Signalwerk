@@ -38,6 +38,13 @@ IqTunable* iqTunableFor(int moduleId);
 // stage 8: WDSP noise reduction (wdsp_nr.cpp)
 Module* makeWdspNr();
 void wdspTestSet(Module* m, bool nr2, bool nr1, bool anf, int agc);   // tests
+// stage 8: the frequency scanner (scanner.cpp)
+Module* makeScanner();
+void scannerTestSet(Module* m, int mode, double startKHz, double stopKHz, double stepKHz, const std::string& list, int bwIdx, float sqlDb, float hangS);
+void scannerTestTick(Module* m, double now);
+void scannerTestSkip(Module* m);
+std::vector<std::pair<double, std::string>> scannerTestHits(Module* m);
+std::string scannerTestStatus(Module* m);
 // tests (sdr.cpp)
 void sdrTestSetSource(Module* m, int kind, const std::string& host, int port);   // kind 0 USB, 1 KiwiSDR, 2 rtl_tcp, 3 SpyServer
 bool sdrTestTune(Module* m, double centre, double minRate, std::string* why);
