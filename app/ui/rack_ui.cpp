@@ -39,6 +39,7 @@ std::string chainsDir() {
 }
 static std::string chainPath(const std::string& name) { return (fs::path(chainsDir()) / (name + ".swk")).string(); }
 static std::string workPath() { return (fs::path(appDataDir()) / "zuletzt.swk").string(); }
+static std::string previousPath() { return (fs::path(appDataDir()) / "vorherige_sitzung.swk").string(); }   // the last session, kept when starting fresh
 
 bool loadAppSettings(AppSettings& s) {
     std::ifstream in((fs::path(appDataDir()) / "signalwerk.ini").string());
@@ -54,6 +55,7 @@ bool loadAppSettings(AppSettings& s) {
         try {
             if (k == "puffer_ms") s.bufferMs = std::clamp(std::stoi(v), 10, 500);
             else if (k == "autostart") s.autoStart = v == "1";
+            else if (k == "start_werkseinstellung") s.startDefault = v == "1";
             else if (k == "kette") s.chainName = v;
             else if (k == "fenster_b") s.winW = std::clamp(std::stoi(v), 640, 8000);
             else if (k == "fenster_h") s.winH = std::clamp(std::stoi(v), 480, 8000);
@@ -64,7 +66,7 @@ bool loadAppSettings(AppSettings& s) {
 bool saveAppSettings(const AppSettings& s) {
     std::ofstream out((fs::path(appDataDir()) / "signalwerk.ini").string(), std::ios::trunc);
     if (!out) return false;
-    out << "# Signalwerk - Einstellungen\npuffer_ms = " << s.bufferMs << "\nautostart = " << (s.autoStart ? 1 : 0) << "\nkette = " << s.chainName
+    out << "# Signalwerk - Einstellungen\npuffer_ms = " << s.bufferMs << "\nautostart = " << (s.autoStart ? 1 : 0) << "\nstart_werkseinstellung = " << (s.startDefault ? 1 : 0) << "\nkette = " << s.chainName
         << "\nfenster_b = " << s.winW << "\nfenster_h = " << s.winH << "\n";
     return (bool)out;
 }
@@ -91,7 +93,13 @@ RackUi::RackUi(Rack& rack, AppSettings& settings) : rack_(rack), s_(settings) {
     };
     Devices::get().bufferMs.store(s_.bufferMs);
     std::string err;
-    if (!std::filesystem::exists(workPath()) || !rack_.load(workPath(), &err) || rack_.modules().empty()) rack_.makeDefaultChain();
+    if (s_.startDefault) {
+        // "Werkseinstellungen": the standard chain every time; the last session stays loadable (Kette -> Vorherige Sitzung laden)
+        std::error_code ec;
+        if (std::filesystem::exists(workPath())) std::filesystem::copy_file(workPath(), previousPath(), std::filesystem::copy_options::overwrite_existing, ec);
+        rack_.makeDefaultChain();
+        s_.chainName = "Meine Kette";
+    } else if (!std::filesystem::exists(workPath()) || !rack_.load(workPath(), &err) || rack_.modules().empty()) rack_.makeDefaultChain();
     else if (!err.empty()) notify(err);
     const auto mods = rack_.modules();
     if (!mods.empty()) selected = mods.front()->id;
@@ -207,6 +215,12 @@ void RackUi::topBar() {
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Neue Standardkette")) { rack_.makeDefaultChain(); s_.chainName = "Meine Kette"; selected = 0; }
+        if (ImGui::MenuItem("Vorherige Sitzung laden", nullptr, false, s_.startDefault && std::filesystem::exists(previousPath()))) {
+            if (rack_.running()) rack_.stop();
+            std::string e;
+            if (rack_.load(previousPath(), &e)) { notify("Vorherige Sitzung geladen"); const auto ms = rack_.modules(); selected = ms.empty() ? 0 : ms.front()->id; }
+            else notify("Vorherige Sitzung ließ sich nicht laden: " + e);
+        }
         if (ImGui::MenuItem("Alles entfernen")) { rack_.clear(); selected = 0; }
         ImGui::EndPopup();
     }
@@ -218,6 +232,8 @@ void RackUi::topBar() {
         if (ImGui::SliderInt("Puffer je Gerät", &s_.bufferMs, 20, 300, "%d ms", ImGuiSliderFlags_AlwaysClamp)) Devices::get().bufferMs.store(s_.bufferMs);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wie viel Ton an jedem Ein- und Ausgang gepuffert wird.\nKleiner = direkter, größer = sicherer gegen Aussetzer.");
         ui::toggle("##auto", &s_.autoStart); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Beim Programmstart automatisch starten");
+        ui::toggle("##fresh", &s_.startDefault); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Immer mit Werkseinstellungen (Standardkette) starten");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("An: jeder Start beginnt mit der Standardkette; die letzte Sitzung lässt sich unter Kette → „Vorherige Sitzung laden“ zurückholen.\nAus: Signalwerk startet mit der zuletzt benutzten Kette.");
         if (ImGui::Button("Audiogeräte neu suchen")) Devices::get().refresh();
         ImGui::Separator();
         ui::sticksSection();

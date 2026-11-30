@@ -283,3 +283,11 @@ Kartenkacheln und die KiwiSDR-Liste), die Schnittstelle `IqTunable` mit `gIqSour
 1090 MHz mit Begründung ab und nimmt 7,074 MHz; ein kleiner rtl_tcp-Server auf demselben Rechner liefert IQ (Ton bei einem Viertel der Rate),
 das Modul gibt es mit 2,048 MS/s weiter, der Server bekommt 100 MHz und nach dem Umstimmen 145,8 MHz; die automatische Verstärkung auf einem
 nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, Begrenzung) endet „fertig“ bei 32,8 dB mit Reserve.
+
+## Signalwerk: Start mit Werkseinstellungen (30.11.2026)
+
+- Signalwerk startet jetzt immer mit der Standardkette (Audioeingang → Klangbereinigung → Filterkette → Lautsprecher, Spektrum), nicht mit der
+  zuletzt benutzten Kette. Abschaltbar unter Einstellungen („Immer mit Werkseinstellungen starten“, `start_werkseinstellung` in `signalwerk.ini`).
+- Die letzte Sitzung geht nicht verloren: sie wird beim Start als `vorherige_sitzung.swk` aufgehoben und lässt sich unter Kette → „Vorherige Sitzung laden“ zurückholen.
+- Unverändert bleiben die Stick-Einstellungen (Name, ppm, Bias-T), die gemerkten Verstärkungen und die gespeicherten Ketten.
+- Prüfung: `tests/test_start_default.cpp`.

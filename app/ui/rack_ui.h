@@ -12,6 +12,7 @@ namespace sw {
 struct AppSettings {
     int bufferMs = 40;
     bool autoStart = false;
+    bool startDefault = true;   // start with the standard chain ("Werkseinstellungen"), not the last one
     std::string chainName = "Meine Kette";
     int winW = 1440, winH = 900;
 };
