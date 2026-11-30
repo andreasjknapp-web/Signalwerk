@@ -9,6 +9,7 @@
 pub use onair_adsb as adsb;
 pub use onair_ax25 as ax25;
 pub use onair_common as common;
+pub use onair_net as net;
 pub use onair_pager as pager;
 pub use onair_proto as proto;
 

@@ -138,6 +138,24 @@ public:
         ImGui::PopStyleColor();
     }
     static void hint(const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, col::faint); ImGui::TextWrapped("%s", t); ImGui::PopStyleColor(); }
+    // "SDR hierher stellen": the SDR module in front of this one (along the IQ cables) to centreHz with at least minRate
+    void tuneSdrRow(double centreHz, double minRate, const char* what) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
+        if (ImGui::Button("SDR hierher stellen")) {
+            IqTunable* t = iqTunableFor(id);
+            std::string why;
+            if (!t) { tuneMsg_ = "Vor diesem Modul hängt kein SDR-Modul (IQ-Kabel)."; tuneOk_ = false; }
+            else if (t->tuneTo(centreHz, minRate, &why)) {
+                char b[200]; std::snprintf(b, sizeof b, "„%s“ steht jetzt auf %s (%s).", t->tunableName().c_str(), mhz(centreHz).c_str(), what);
+                tuneMsg_ = b; tuneOk_ = true;
+            } else { tuneMsg_ = why; tuneOk_ = false; }
+        }
+        ImGui::SameLine(); ui::help("Stellt das SDR-Modul davor auf die passende Frequenz und Abtastrate – mit etwas Abstand, damit das Signal nicht auf der Störspitze in der Bandmitte liegt.");
+        if (!tuneMsg_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, tuneOk_ ? col::dim : col::warn); ImGui::TextWrapped("%s", tuneMsg_.c_str()); ImGui::PopStyleColor(); }
+    }
+    std::string tuneMsg_;
+    bool tuneOk_ = false;
 
 protected:
     std::mutex decMu_;          // the decoder object
@@ -216,6 +234,8 @@ public:
         publishRxMark(m);
     }
     virtual double markHalf() const { return 12500; }
+    virtual double sdrCentre() const { return freq_.load() + 50e3; }   // the SDR a little beside the channel (the spike in the middle)
+    virtual double sdrMinRate() const { return 1.024e6; }
     ~ChannelDecoder() override { dropRxMark(id); }
     // the frequency row of the settings
     bool freqRow(const char* const* presetNames, const double* presets, int nPresets) {
@@ -230,6 +250,7 @@ public:
             if (i) ImGui::SameLine();
             if (ImGui::SmallButton(presetNames[i])) { setFreq(presets[i]); ch = true; }
         }
+        tuneSdrRow(sdrCentre(), sdrMinRate(), "Kanal im Band");
         ui::label("folgt Klicks");
         bool f = follow_.load();
         if (ui::toggle("##follow", &f)) { follow_.store(f); ch = true; }
@@ -739,6 +760,7 @@ public:
 
     void settings(bool& ch) override {
         ui::heading("Einstellungen");
+        tuneSdrRow(1090e6, 2.4e6, "1090 MHz, 2,4 MS/s");
         bool rc = false;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -850,6 +872,7 @@ public:
     void setOffset(double off, double centre) override { rx_.setCenterHz(centre); rx_.setSignalOffset(off); }
     double guard() const override { return 50000; }
     double markHalf() const override { return 37500; }
+    double sdrCentre() const override { return freq_.load(); }   // between the two channels: neither sits on the spike
     void feedChannel(const cf32* x, size_t n) override { if (clearReq_.exchange(false)) rx_.clearResults(); rx_.feed(x, n); }
     void poll() override { dect2::AisTelemetry t; if (rx_.telemetry(t, seq_)) { seq_ = t.seq; t.recent.clear(); t.apps.clear(); std::lock_guard<std::mutex> lk(mu_); tel_ = std::move(t); } }
     void view(float h) override {
@@ -1146,6 +1169,7 @@ public:
     const char* fileTag() const override { return "Sensoren"; }
     double guard() const override { return 100000; }
     double markHalf() const override { return 100000; }
+    double sdrCentre() const override { return freq_.load() + 250e3; }
     void configure(double rate) override { rx_.configure(rate); }
     void setOffset(double off, double centre) override { rx_.setCenterHz(centre); rx_.setSignalOffset(off); }
     void feedChannel(const cf32* x, size_t n) override { if (clearReq_.exchange(false)) rx_.clearDevices(); rx_.feed(x, n); }

@@ -88,6 +88,9 @@ file(GLOB_RECURSE SW_DEC_SRC CONFIGURE_DEPENDS lib/src/dec/*.cpp)
 add_library(swdec STATIC ${SW_DEC_SRC} third_party/karn_rs/init_rs_char.c third_party/karn_rs/decode_rs_char.c)   # Phil Karn's Reed-Solomon (APRS FX.25, LGPL)
 target_include_directories(swdec PUBLIC lib/include PRIVATE third_party/imgui)
 target_link_libraries(swdec PUBLIC swdsp onair_rs)
+if(WIN32)
+  target_link_libraries(swdec PUBLIC ws2_32 iphlpapi)   # the network radios (KiwiSDR, rtl_tcp, SpyServer)
+endif()
 if(MSVC)
   target_compile_options(swdec PUBLIC /Zc:preprocessor)   # __VA_OPT__ in OnAir's diag.h
   target_compile_options(swdec PRIVATE /wd4244 /wd4267 /wd4305 /wd4146)
@@ -105,7 +108,7 @@ target_include_directories(imgui PUBLIC third_party/imgui third_party/imgui/back
 # ---------------------------------------------------------------- the rack, the modules, the UI
 file(GLOB SW_MODULES CONFIGURE_DEPENDS app/modules/*.cpp)
 add_library(swapp STATIC
-  app/core/rack.cpp app/core/sticks.cpp app/core/devices.cpp app/core/miniaudio_impl.c app/core/audio_decode.cpp
+  app/core/rack.cpp app/core/sticks.cpp app/core/http.cpp app/core/devices.cpp app/core/miniaudio_impl.c app/core/audio_decode.cpp
   ${SW_MODULES}
   app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp app/ui/map_view.cpp app/ui/stick_ui.cpp
   ${GEN}/fonts_embedded.cpp)

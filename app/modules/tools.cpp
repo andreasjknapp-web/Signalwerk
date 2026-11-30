@@ -22,6 +22,8 @@ namespace sw {
 FileDialogFn gFileDialog = nullptr;
 SaveDialogFn gSaveDialog = nullptr;
 OpenFolderFn gOpenFolder = nullptr;
+std::function<Module*(int)> gIqSourceOf;
+IqTunable* iqTunableFor(int moduleId) { Module* m = gIqSourceOf ? gIqSourceOf(moduleId) : nullptr; return m ? dynamic_cast<IqTunable*>(m) : nullptr; }
 
 namespace {
 namespace fs = std::filesystem;

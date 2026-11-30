@@ -34,6 +34,7 @@ public:
     void disconnectInput(int toModule, int toPort);
     void clear();
     Module* find(int id) const;
+    Module* feederOf(int id, int port = 0) const;   // the module whose output is cabled into that input, or null
     std::vector<Module*> modules() const;     // in the order they were added
     std::vector<Cable> cables() const;
     bool inputConnected(int module, int port) const;

@@ -260,3 +260,26 @@ eines nach Osten fliegenden Flugzeugs (20 km, 67°), seine Spur und die gezählt
 
 `tests/test_sticks.cpp`: Einstellungen überstehen einen Neustart, ein zweites Modul bekommt einen belegten Stick nicht (und erfährt, wer ihn hat),
 „freigeben“ erreicht nur das Modul, das den Stick hält, danach kann ein anderes ihn nehmen.
+
+## Signalwerk Stufe 7: SDR-Modul aus OnAir
+
+Übernommen aus OnAir: die Netz-Empfänger `source_kiwisdr`, `source_rtltcp`, `source_spyserver` mit `tcp_client.h`, `ws_client.h`, `kiwisdr_proto.h`,
+`kiwi_list.cpp` und der Rust-Kiste `onair_net` (Protokolle, WebSocket) samt `net_proto_rs.cpp`; die automatische Verstärkung `autogain*.cpp`,
+`gain_meter.cpp`; OnAirs volle `source.h` (Empfänger-Schnittstelle) und `ring.h`.
+Neu in Signalwerk: `app/modules/sdr.cpp` (ersetzt `rtl_sdr.cpp`, Typ-Kennung bleibt `rtl_sdr`), `app/core/http.cpp` (eine WinHTTP-Abfrage für
+Kartenkacheln und die KiwiSDR-Liste), die Schnittstelle `IqTunable` mit `gIqSourceOf` (der IQ-Quellmodul vor einem Modul, über die Kabel).
+
+### Anpassungen
+
+- **Auto-Gain ohne OnAirs Engine:** der Adapter `EngineAgIo`/`autogainRun(Engine&, …)` und `qualityFrom(RxTelemetry)` sind entfernt; Signalwerk
+  füttert den Regler selbst (Messung im Rack-Faden, Regelschritt im Oberflächen-Faden).
+- **KiwiSDR:** meldet sich als `ident_user=Signalwerk` statt `OnAir`.
+- **DVB-T2-Generator:** `t2gen.h` ist ein leerer Platzhalter (`TxParams`), nur damit `source.h` übersetzt.
+- **Stubs** (`onair_stubs_sdr.cpp`): die Einstellungs-Beschreiber aus OnAirs `source.cpp` (kopiert), Fähigkeiten der nicht angebotenen Netz-Radios (leer).
+
+### Prüfung
+
+`tests/test_sdr.cpp`: ein ADS-B-Decoder hinter einem Explorer findet das SDR über die Kabel und stellt es auf 1090 MHz / 2,4 MS/s; ein KiwiSDR lehnt
+1090 MHz mit Begründung ab und nimmt 7,074 MHz; ein kleiner rtl_tcp-Server auf demselben Rechner liefert IQ (Ton bei einem Viertel der Rate),
+das Modul gibt es mit 2,048 MS/s weiter, der Server bekommt 100 MHz und nach dem Umstimmen 145,8 MHz; die automatische Verstärkung auf einem
+nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, Begrenzung) endet „fertig“ bei 32,8 dB mit Reserve.

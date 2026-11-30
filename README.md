@@ -47,6 +47,21 @@ Allgemeine Empfänger in USB – wird so abgestimmt, dass die Töne des Signals 
 | PSK31 | BPSK31 bis 8PSK250: liest **alle** PSK-Signale im Ton gleichzeitig, eine Zeile je Signal; Klick zeigt den Text groß |
 | CW (Morse) | liest **alle** Morsesignale im Ton gleichzeitig, Tempo je Sender gelernt; auch mit schmalem CW-Filter |
 
+### SDR-Modul (aus OnAir)
+
+Das Quellmodul „SDR“ liefert IQ aus
+- einem **RTL-SDR-Stick** am USB (wie bisher; Stick-Verwaltung siehe unten),
+- einem **KiwiSDR** im Internet: Kurzwellen-Empfänger von Funkamateuren weltweit (10 kHz bis 30 MHz, 12 kHz breit). „Liste laden“ holt die
+  öffentliche Liste, sortiert nach Entfernung vom eigenen Standort; Signalwerk meldet sich dort als „Signalwerk“,
+- **rtl_tcp** (ein Stick an einem anderen Rechner, `rtl_tcp -a 0.0.0.0`) oder einem **SpyServer** im Netz.
+
+**Automatische Verstärkung** (OnAirs Auto-Gain, für Stick und rtl_tcp): „einmal einmessen“ sucht die Verstärkung mit genug Reserve bis zur
+Übersteuerung und behält sie; „laufend nachführen“ regelt nach und merkt sich die Verstärkung je Frequenzbereich (`verstaerkung.txt`).
+
+**Abstimmen von hinten:** Jeder Decoder am IQ hat „SDR hierher stellen“ (ADS-B: 1090 MHz und 2,4 MS/s; APRS/POCSAG 50 kHz, Sensoren 250 kHz neben
+dem Kanal, damit das Signal nicht auf der Störspitze liegt). Ein Doppelklick in einen Spektrum-Explorer stellt die Mitte des SDR dorthin.
+Alte Ketten mit dem RTL-SDR-Modul laden als SDR-Modul am USB-Stick.
+
 ### RTL-SDR-Sticks
 
 Unter **Einstellungen → RTL-SDR-Sticks** stehen alle angesteckten Sticks. Je Stick: eigener Name, Frequenzkorrektur (ppm), Standard-Verstärkung,

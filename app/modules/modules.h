@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Signalwerk: the module types built into the program (registry.cpp lists them for "Modul hinzufügen").
 #pragma once
+#include <functional>
 #include "core/module.h"
 #include <string>
 #include <utility>
@@ -21,7 +22,25 @@ Module* makeFilePlayer();
 Module* makeCwKeying();
 Module* makeFskAnalysis();
 Module* makeAfskAnalysis();
-Module* makeRtlSdr();
+Module* makeRtlSdr();   // the SDR module (RTL-SDR stick, KiwiSDR, rtl_tcp, SpyServer); type id "rtl_sdr" kept for the chain files
+
+// an IQ source that others may tune: the decoders' "SDR hierher stellen", a double click in the spectrum explorer
+class IqTunable {
+public:
+    virtual ~IqTunable() = default;
+    // centre the band on centreHz with at least minRateHz samples a second (0: keep the rate); false with the reason when it cannot
+    virtual bool tuneTo(double centreHz, double minRateHz, std::string* why) = 0;
+    virtual std::string tunableName() const = 0;
+};
+// the IQ source in front of a module: along the cable into its input 0, through modules that pass IQ on (set by the rack window)
+extern std::function<Module*(int moduleId)> gIqSourceOf;
+IqTunable* iqTunableFor(int moduleId);
+// tests (sdr.cpp)
+void sdrTestSetSource(Module* m, int kind, const std::string& host, int port);   // kind 0 USB, 1 KiwiSDR, 2 rtl_tcp, 3 SpyServer
+bool sdrTestTune(Module* m, double centre, double minRate, std::string* why);
+double sdrTestFreq(Module* m);
+double sdrTestRate(Module* m);
+double sdrTestLiveRate(Module* m);
 Module* makeIqTestSignal();
 Module* makeIqNoiseBlanker();
 Module* makeReceiver();

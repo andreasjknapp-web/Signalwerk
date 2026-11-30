@@ -20,3 +20,4 @@ onair_proto = { path = "../onair_proto" }
 onair_adsb = { path = "../onair_adsb" }
 onair_ax25 = { path = "../onair_ax25" }
 onair_pager = { path = "../onair_pager" }
+onair_net = { path = "../onair_net" }

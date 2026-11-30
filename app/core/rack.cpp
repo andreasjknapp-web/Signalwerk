@@ -62,6 +62,11 @@ Rack::Node* Rack::node(int id) const {
     for (const auto& n : nodes_) if (n->mod->id == id) return n.get();
     return nullptr;
 }
+Module* Rack::feederOf(int id, int port) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& c : cables_) if (c.toModule == id && c.toPort == port) { Node* n = node(c.fromModule); return n ? n->mod.get() : nullptr; }
+    return nullptr;
+}
 Module* Rack::find(int id) const { std::lock_guard<std::mutex> lk(mu_); Node* n = node(id); return n ? n->mod.get() : nullptr; }
 
 std::vector<Module*> Rack::modules() const {

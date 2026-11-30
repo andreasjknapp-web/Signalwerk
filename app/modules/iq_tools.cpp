@@ -385,6 +385,11 @@ public:
                 changed_ = true;
             }
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { click(snap(fm)); }
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {   // the SDR in front: centre there
+                std::string why;
+                if (IqTunable* t = iqTunableFor(this->id)) { if (t->tuneTo(snap(fm), 0, &why)) { pan_ = 0; changed_ = true; tuneMsg_.clear(); } else tuneMsg_ = why; }
+                else tuneMsg_ = "Doppelklick stellt ein SDR-Modul um – vor diesem Explorer hängt keins.";
+            }
         }
         if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
             pan_ -= io.MouseDelta.x / (b.x - a.x) * (f1 - f0);
@@ -401,7 +406,9 @@ public:
         spectrum(dl, ImVec2(x0, y0), ImVec2(x1, mid), false, nullptr);
         waterfall(dl, ImVec2(x0, mid + 1), ImVec2(x1, y1), false, nullptr);
     }
+    std::string tuneMsg_;
     void settings(bool& ch) {
+        if (!tuneMsg_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, col::warn); ImGui::TextWrapped("%s", tuneMsg_.c_str()); ImGui::PopStyleColor(); }
         if (ui::comboI("Auflösung", "##fft", &fftIdx_, kFftNames, 5)) ch = true;
         if (ui::percent("Mittelung", "##avg", &avg_)) ch = true;
         if (ui::comboI("Klick-Raster", "##snap", &snapIdx_, kSnapNames, 8)) ch = true;

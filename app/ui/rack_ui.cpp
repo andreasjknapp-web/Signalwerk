@@ -80,6 +80,15 @@ std::vector<std::string> listChains() {
 // ---------------------------------------------------------------- the window
 
 RackUi::RackUi(Rack& rack, AppSettings& settings) : rack_(rack), s_(settings) {
+    // the IQ source in front of a module: walk the cables into input 0 until a module that can be tuned (at most 16 steps)
+    gIqSourceOf = [this](int id) -> Module* {
+        Module* m = rack_.feederOf(id, 0);
+        for (int i = 0; m && i < 16; i++) {
+            if (dynamic_cast<IqTunable*>(m)) return m;
+            m = rack_.feederOf(m->id, 0);
+        }
+        return nullptr;
+    };
     Devices::get().bufferMs.store(s_.bufferMs);
     std::string err;
     if (!std::filesystem::exists(workPath()) || !rack_.load(workPath(), &err) || rack_.modules().empty()) rack_.makeDefaultChain();

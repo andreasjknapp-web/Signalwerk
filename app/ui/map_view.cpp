@@ -23,13 +23,7 @@
 #define STBI_NO_STDIO
 #include "stb_image.h"
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <winhttp.h>
-#endif
+#include "core/http.h"
 
 namespace sw::map {
 namespace {
@@ -38,7 +32,6 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kTile = 256;
 constexpr size_t kMaxTextures = 160;
 constexpr int kWorkers = 2;
-const char* const kUserAgent = "Signalwerk/1.0 (+https://github.com/andreasjknapp-web/Signalwerk)";
 
 fs::path u8p(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 std::string p8(const fs::path& p) { const auto u = p.u8string(); return std::string(u.begin(), u.end()); }
@@ -104,47 +97,10 @@ bool writeFile(const std::string& path, const std::vector<unsigned char>& d) {
     return !ec;
 }
 
-#ifdef _WIN32
 // one tile from tile.openstreetmap.org; the HTTP status (0: no connection)
 int httpGetTile(int z, int x, int y, std::vector<unsigned char>& body) {
-    static HINTERNET session = nullptr;
-    static std::once_flag once;
-    std::call_once(once, [] {
-        std::wstring ua(kUserAgent, kUserAgent + std::strlen(kUserAgent));
-        session = WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-        if (session) WinHttpSetTimeouts(session, 5000, 8000, 8000, 12000);
-    });
-    if (!session) return 0;
-    int status = 0;
-    HINTERNET con = WinHttpConnect(session, L"tile.openstreetmap.org", INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!con) return 0;
-    wchar_t path[64];
-    std::swprintf(path, 64, L"/%d/%d/%d.png", z, x, y);
-    HINTERNET req = WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(req, nullptr)) {
-        DWORD st = 0, len = sizeof st;
-        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &st, &len, WINHTTP_NO_HEADER_INDEX);
-        status = (int)st;
-        if (status == 200) {
-            for (;;) {
-                DWORD avail = 0;
-                if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
-                const size_t at = body.size();
-                body.resize(at + avail);
-                DWORD got = 0;
-                if (!WinHttpReadData(req, body.data() + at, avail, &got)) { status = 0; break; }
-                body.resize(at + got);
-                if (body.size() > (4u << 20)) { status = 0; break; }
-            }
-        }
-    }
-    if (req) WinHttpCloseHandle(req);
-    WinHttpCloseHandle(con);
-    return status;
+    return httpGet("https://tile.openstreetmap.org/" + std::to_string(z) + "/" + std::to_string(x) + "/" + std::to_string(y) + ".png", body, 4u << 20, 8000);
 }
-#else
-int httpGetTile(int, int, int, std::vector<unsigned char>&) { return 0; }   // Linux (tests, preview): the cache only
-#endif
 
 void work() {
     for (;;) {
