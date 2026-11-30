@@ -84,6 +84,16 @@ add_library(onair_rs STATIC IMPORTED GLOBAL)
 set_target_properties(onair_rs PROPERTIES IMPORTED_LOCATION ${SW_RS_LIB})
 add_dependencies(onair_rs onair_rs_cargo)
 
+# WDSP (Warren Pratt NR0V, OpenHPSDR; the C++ adaptation in SDRangel by F4EXB): spectral and LMS noise reduction, automatic notch, AGC.
+# Only the parts Signalwerk uses; FFTW is replaced by third_party/wdsp/fftw3.h.
+add_library(wdsp STATIC third_party/wdsp/emnr.cpp third_party/wdsp/anr.cpp third_party/wdsp/anf.cpp third_party/wdsp/wcpAGC.cpp third_party/wdsp/calculus.cpp)
+target_include_directories(wdsp PUBLIC third_party/wdsp)
+if(MSVC)
+  target_compile_options(wdsp PRIVATE /W0 /bigobj)
+else()
+  target_compile_options(wdsp PRIVATE -w)
+endif()
+
 file(GLOB_RECURSE SW_DEC_SRC CONFIGURE_DEPENDS lib/src/dec/*.cpp)
 add_library(swdec STATIC ${SW_DEC_SRC} third_party/karn_rs/init_rs_char.c third_party/karn_rs/decode_rs_char.c)   # Phil Karn's Reed-Solomon (APRS FX.25, LGPL)
 target_include_directories(swdec PUBLIC lib/include PRIVATE third_party/imgui)
@@ -114,7 +124,7 @@ add_library(swapp STATIC
   ${GEN}/fonts_embedded.cpp)
 target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
 target_include_directories(swapp PRIVATE third_party/stb)
-target_link_libraries(swapp PUBLIC swdec swdsp imgui rtlsdr)
+target_link_libraries(swapp PUBLIC swdec swdsp imgui rtlsdr wdsp)
 if(WIN32)
   target_link_libraries(swapp PUBLIC winmm winhttp)
 else()

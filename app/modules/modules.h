@@ -35,6 +35,9 @@ public:
 // the IQ source in front of a module: along the cable into its input 0, through modules that pass IQ on (set by the rack window)
 extern std::function<Module*(int moduleId)> gIqSourceOf;
 IqTunable* iqTunableFor(int moduleId);
+// stage 8: WDSP noise reduction (wdsp_nr.cpp)
+Module* makeWdspNr();
+void wdspTestSet(Module* m, bool nr2, bool nr1, bool anf, int agc);   // tests
 // tests (sdr.cpp)
 void sdrTestSetSource(Module* m, int kind, const std::string& host, int port);   // kind 0 USB, 1 KiwiSDR, 2 rtl_tcp, 3 SpyServer
 bool sdrTestTune(Module* m, double centre, double minRate, std::string* why);

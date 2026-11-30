@@ -20,6 +20,7 @@ const std::vector<ModuleInfo>& moduleTypes() {
         {"workbench", "Signal-Werkbank", "Werkzeuge", "Untersucht Aufnahmen oder einen Schnappschuss vom IQ-Eingang: Spektrogramm, Auswahl mit der Maus, Messen (Bandbreiten, Symbolrate, Bursts), Demodulieren (AM bis 8PSK, Augendiagramm, Konstellation), Bits umwandeln und durchsuchen, Export (aus OnAir).", makeWorkbench},
         {"iq_explorer", "Spektrum-Explorer", "Werkzeuge", "Spektrum und Wasserfall des IQ-Bands; ein Klick stimmt die Empfänger dahinter ab. Großes Fenster möglich.", makeIqExplorer},
         {"cleanup", "Klangbereinigung", "Signalbearbeitung", "Rauschminderung, KI-Rauschentferner, Pfeiftöne, Sprach-EQ, De-Esser, Rauschsperre, Pegelausgleich.", makeCleanup},
+            {"wdsp_nr", "Rauschminderung (WDSP)", "Signalbearbeitung", "NR2 (spektral), NR1 (adaptiv), automatische Kerbe gegen Pfeiftöne und AGC mit Haltezeit – die Rauschminderung der OpenHPSDR-Funkgeräte, für SSB und AM auf Kurzwelle (WDSP von NR0V, aus SDRangel).", makeWdspNr},
         {"control", "Filterkette", "Signalbearbeitung", "Hoch-/Tiefpass, Kerbe, Equalizer, De-Emphasis, AGC, Klarifier, Squelch mit CTCSS/DCS.", makeControl},
         {"spectrum", "Spektrum und Wasserfall", "Werkzeuge", "Zeigt Spektrum und Wasserfall des Tons und reicht ihn unverändert weiter.", makeSpectrum},
         {"level_meter", "Pegelmesser", "Werkzeuge", "Spitze, RMS, Crest-Faktor, Übersteuerung und Gleichanteil je Kanal; reicht den Ton unverändert weiter.", makeLevelMeter},
