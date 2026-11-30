@@ -105,9 +105,9 @@ target_include_directories(imgui PUBLIC third_party/imgui third_party/imgui/back
 # ---------------------------------------------------------------- the rack, the modules, the UI
 file(GLOB SW_MODULES CONFIGURE_DEPENDS app/modules/*.cpp)
 add_library(swapp STATIC
-  app/core/rack.cpp app/core/devices.cpp app/core/miniaudio_impl.c app/core/audio_decode.cpp
+  app/core/rack.cpp app/core/sticks.cpp app/core/devices.cpp app/core/miniaudio_impl.c app/core/audio_decode.cpp
   ${SW_MODULES}
-  app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp app/ui/map_view.cpp
+  app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp app/ui/map_view.cpp app/ui/stick_ui.cpp
   ${GEN}/fonts_embedded.cpp)
 target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
 target_include_directories(swapp PRIVATE third_party/stb)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Signalwerk: the main window (see rack_ui.h).
 #include "rack_ui.h"
+#include "ui/stick_ui.h"
 #include "core/devices.h"
 #include "modules/modules.h"
 #include "imgui_internal.h"
@@ -209,6 +210,8 @@ void RackUi::topBar() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wie viel Ton an jedem Ein- und Ausgang gepuffert wird.\nKleiner = direkter, größer = sicherer gegen Aussetzer.");
         ui::toggle("##auto", &s_.autoStart); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Beim Programmstart automatisch starten");
         if (ImGui::Button("Audiogeräte neu suchen")) Devices::get().refresh();
+        ImGui::Separator();
+        ui::sticksSection();
         ImGui::EndPopup();
     }
 

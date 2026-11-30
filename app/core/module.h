@@ -77,6 +77,7 @@ public:
     // devices: called on the UI thread when the rack starts / stops (sources and sinks open their sound devices here)
     virtual bool start(std::string* error) { (void)error; return true; }
     virtual void stop() {}
+    virtual int startOrder() const { return 0; }   // smaller starts first (the RTL-SDR source before modules that may want its stick)
 
     // the inspector card (UI thread); return true when a setting changed (the chain is then marked unsaved)
     virtual bool drawSettings() { return false; }

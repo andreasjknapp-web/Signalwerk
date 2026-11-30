@@ -4,6 +4,8 @@
 // A USB thread fills a lock-free ring; process() takes about rate / 100 samples per block and keeps the ring near 40 ms, so the
 // stick's clock and the PC's clock may differ without the ring running empty or full.
 #include "modules.h"
+#include "core/sticks.h"
+#include "ui/stick_ui.h"
 #include "ui/widgets.h"
 #include "rtl-sdr.h"
 #include <algorithm>
@@ -59,22 +61,22 @@ const Band kBands[] = {{"MW 999 kHz", 999e3}, {"49 m 6,0 MHz", 6.0e6}, {"40 m 7,
 
 class RtlSdrModule : public Module {
 public:
-    RtlSdrModule() { ring_.init(1u << 21); scan(); }
+    RtlSdrModule() { ring_.init(1u << 21); }
     ~RtlSdrModule() override { stop(); }
     const char* typeId() const override { return "rtl_sdr"; }
     std::vector<PortDesc> outputs() const override { return {{"IQ", PortType::IQ}}; }
-
-    void scan() {
-        names_.clear();
-        const uint32_t n = rtlsdr_get_device_count();
-        for (uint32_t i = 0; i < n; i++) {
-            char m[256] = {0}, p[256] = {0}, s[256] = {0};
-            rtlsdr_get_device_usb_strings(i, m, p, s);
-            std::string t = std::string(m) + " " + p;
-            if (s[0]) t += std::string("  (") + s + ")";
-            if (!m[0] && !p[0]) t = rtlsdr_get_device_name(i);
-            names_.push_back(t);
-        }
+    int startOrder() const override { return -1; }   // before a spectrum analyser that might want the same stick
+    std::string who() const { return title.empty() ? std::string("RTL-SDR") : title; }
+    // the gain to set: the module's own, or the stick's (kGainStick)
+    int gainNow() const { return gainTenth_ == sticks::kGainStick ? sticks::config(usedIdx_).gainTenth : gainTenth_; }
+    // an old chain kept ppm and bias-T in the module: they belong to the stick now
+    void migrate(int idx) {
+        if (ppm_ == 0 && !biasTee_) return;
+        sticks::Config c = sticks::config(idx);
+        if (c.ppm == 0 && ppm_ != 0) c.ppm = ppm_;
+        if (biasTee_) c.bias = true;
+        sticks::setConfig(idx, c);
+        ppm_ = 0; biasTee_ = false;
     }
 
     bool start(std::string* error) override {
@@ -85,10 +87,14 @@ public:
         if (count == 0) e = "Kein RTL-SDR-Stick gefunden. Unter Windows braucht der Stick einmal den WinUSB-Treiber (mit Zadig, siehe LIESMICH).";
         else {
             const int idx = std::clamp(device_, 0, count - 1);
-            if (rtlsdr_open(&dev_, (uint32_t)idx) < 0 || !dev_) {
+            std::string taker;
+            if (!sticks::claim(idx, id, who(), &taker))
+                e = "Der Stick „" + sticks::displayName(idx) + "“ wird gerade von „" + taker + "“ benutzt. Dort ausschalten, einen anderen Stick wählen oder unter Einstellungen → RTL-SDR-Sticks freigeben.";
+            else if (rtlsdr_open(&dev_, (uint32_t)idx) < 0 || !dev_) {
                 dev_ = nullptr;
+                sticks::release(idx, id);
                 e = "Der Stick lässt sich nicht öffnen: Treiber mit Zadig auf WinUSB stellen, oder ein anderes Programm benutzt ihn gerade.";
-            }
+            } else { usedIdx_ = idx; migrate(idx); }
         }
         if (!dev_) {
             { std::lock_guard<std::mutex> lk(mu_); error_ = e; }
@@ -116,10 +122,13 @@ public:
         rate_ = kRates[std::clamp(rateIdx_, 0, kRateCount - 1)];
         rtlsdr_set_sample_rate(dev_, rate_);
         rtlsdr_set_direct_sampling(dev_, std::clamp(hfMode_, 0, 2));
-        if (ppm_ != 0) rtlsdr_set_freq_correction(dev_, ppm_);
+        const sticks::Config sc = sticks::config(usedIdx_);
+        if (sc.ppm != 0) rtlsdr_set_freq_correction(dev_, sc.ppm);
         applyTuning();
         applyGain();
-        rtlsdr_set_bias_tee(dev_, biasTee_ ? 1 : 0);
+        rtlsdr_set_bias_tee(dev_, sc.bias ? 1 : 0);
+        biasOn_ = sc.bias;
+        cfgVer_ = sticks::configVersion();
         rtlsdr_reset_buffer(dev_);
         running_.store(true);
         const uint32_t bufLen = std::max<uint32_t>(16384, (uint32_t)std::lround(rate_ * 2 * 0.02 / 16384.0) * 16384);
@@ -131,9 +140,29 @@ public:
         open_.store(false);
         if (dev_) {
             if (thread_.joinable()) { rtlsdr_cancel_async(dev_); thread_.join(); }
-            if (biasTee_) rtlsdr_set_bias_tee(dev_, 0);
+            if (biasOn_) rtlsdr_set_bias_tee(dev_, 0);
             rtlsdr_close(dev_);
             dev_ = nullptr;
+            sticks::release(usedIdx_, id);
+        }
+    }
+    // UI thread: the stick's settings changed, or the settings asked to let the stick go
+    void drawWindows() override {
+        if (!dev_) return;
+        if (sticks::releaseRequested(usedIdx_, id)) {
+            stop();
+            std::lock_guard<std::mutex> lk(mu_);
+            error_ = "Stick freigegeben (Einstellungen). „Neu verbinden“ holt ihn zurück.";
+            return;
+        }
+        const unsigned v = sticks::configVersion();
+        if (v != cfgVer_) {
+            cfgVer_ = v;
+            const sticks::Config sc = sticks::config(usedIdx_);
+            rtlsdr_set_freq_correction(dev_, sc.ppm);
+            rtlsdr_set_bias_tee(dev_, sc.bias ? 1 : 0);
+            biasOn_ = sc.bias;
+            applyGain();
         }
     }
     static void cb(unsigned char* buf, uint32_t len, void* ctx) {
@@ -176,8 +205,9 @@ public:
     }
     void applyGain() {
         if (!dev_) return;
-        if (gainTenth_ < 0) rtlsdr_set_tuner_gain_mode(dev_, 0);
-        else { rtlsdr_set_tuner_gain_mode(dev_, 1); rtlsdr_set_tuner_gain(dev_, gainTenth_); }
+        const int g = gainNow();
+        if (g < 0) rtlsdr_set_tuner_gain_mode(dev_, 0);
+        else { rtlsdr_set_tuner_gain_mode(dev_, 1); rtlsdr_set_tuner_gain(dev_, g); }
         rtlsdr_set_agc_mode(dev_, rtlAgc_ ? 1 : 0);
     }
 
@@ -186,14 +216,22 @@ public:
         bool ch = false;
         // device
         ui::label("Stick");
-        const std::string shown = names_.empty() ? "kein Stick gefunden" : names_[(size_t)std::clamp(device_, 0, (int)names_.size() - 1)];
+        const auto& list = sticks::list();
+        auto nameOf = [&](int i) {
+            std::string t = std::to_string(i + 1) + "  " + sticks::displayName(i);
+            const std::string u = sticks::userOf(i);
+            if (!u.empty() && !(dev_ && i == usedIdx_)) t += "  (benutzt von " + u + ")";
+            return t;
+        };
+        const std::string shown = list.empty() ? "kein Stick gefunden" : nameOf(std::clamp(device_, 0, (int)list.size() - 1));
         if (ImGui::BeginCombo("##dev", shown.c_str())) {
-            for (int i = 0; i < (int)names_.size(); i++)
-                if (ImGui::Selectable(names_[(size_t)i].c_str(), i == device_)) { device_ = i; ch = true; if (dev_) start(nullptr); }
+            for (const auto& x : list)
+                if (ImGui::Selectable(nameOf(x.index).c_str(), x.index == device_)) { device_ = x.index; ch = true; if (dev_) start(nullptr); }
             ImGui::EndCombo();
         }
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
-        if (ImGui::Button("Sticks neu suchen")) scan();
+        if (ImGui::Button("Sticks neu suchen")) sticks::list(true);
+        if (!dev_) { ImGui::SameLine(); if (ImGui::Button("Neu verbinden")) { start(nullptr); ch = true; } }
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (!model_.empty() && dev_) {
@@ -201,6 +239,11 @@ public:
                 ImGui::Text("%s  ·  Tuner %s", model_.c_str(), tuner_.c_str());
                 ImGui::PopStyleColor();
             }
+        }
+        if (!list.empty() && ImGui::CollapsingHeader("Einstellungen des Sticks (Korrektur, Bias-T, Verstärkung)")) {
+            ImGui::Indent(8 * dpi);
+            ui::stickPanel(std::clamp(device_, 0, (int)list.size() - 1));
+            ImGui::Unindent(8 * dpi);
         }
         // frequency
         ui::heading("Frequenz");
@@ -236,10 +279,23 @@ public:
         std::vector<int> gains;
         { std::lock_guard<std::mutex> lk(mu_); gains = gains_; }
         ui::label("Verstärkung");
-        bool autoG = gainTenth_ < 0;
-        if (ui::toggle("##ga", &autoG)) { gainTenth_ = autoG ? -1 : (gains.empty() ? 297 : gains[gains.size() * 2 / 3]); applyGain(); ch = true; }
-        ImGui::SameLine(); ImGui::TextUnformatted(autoG ? "automatisch" : "von Hand");
-        if (!autoG) {
+        {
+            const char* modes[] = {"wie Stick", "automatisch", "von Hand"};
+            int mode = gainTenth_ == sticks::kGainStick ? 0 : gainTenth_ < 0 ? 1 : 2;
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (ImGui::Combo("##gm", &mode, modes, 3)) {
+                gainTenth_ = mode == 0 ? sticks::kGainStick : mode == 1 ? -1 : (gains.empty() ? 297 : gains[gains.size() * 2 / 3]);
+                applyGain(); ch = true;
+            }
+        }
+        if (gainTenth_ == sticks::kGainStick) {
+            const int g = gainNow();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
+            ImGui::PushStyleColor(ImGuiCol_Text, col::dim);
+            if (g < 0) ImGui::TextUnformatted("Stick: automatisch"); else ImGui::Text("Stick: %.1f dB", g / 10.0);
+            ImGui::PopStyleColor();
+        }
+        if (gainTenth_ >= 0) {
             int gi = 0;
             for (int i = 0; i < (int)gains.size(); i++) if (std::abs(gains[(size_t)i] - gainTenth_) < std::abs(gains[(size_t)gi] - gainTenth_)) gi = i;
             ui::label("Stufe");
@@ -251,12 +307,6 @@ public:
         ui::label("RTL-AGC");
         if (ui::toggle("##ragc", &rtlAgc_)) { applyGain(); ch = true; }
         ImGui::SameLine(); ui::help("Die automatische Regelung im RTL2832U-Chip selbst. Hilft manchmal bei Direktabtastung auf Kurzwelle.");
-        ui::label("Korrektur");
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-        if (ImGui::SliderInt("##ppm", &ppm_, -100, 100, "%d ppm")) { if (dev_) rtlsdr_set_freq_correction(dev_, ppm_); ch = true; }
-        ui::label("Bias-T (5 V)");
-        if (ui::toggle("##bias", &biasTee_)) { if (dev_) rtlsdr_set_bias_tee(dev_, biasTee_ ? 1 : 0); ch = true; }
-        ImGui::SameLine(); ui::help("Speist einen aktiven Antennenverstärker über das Antennenkabel. Nur einschalten, wenn einer dran ist.");
         // health
         char t[160];
         std::snprintf(t, sizeof t, "Puffer %.0f ms  ·  Aussetzer %u  ·  verworfen %u", ring_.fill() * 1000.0 / std::max<uint32_t>(1, rate_),
@@ -279,7 +329,7 @@ public:
     bool hasProblem() const override { std::lock_guard<std::mutex> lk(mu_); return !error_.empty(); }
     std::vector<Field> fields() override {
         return {fieldInt("stick", device_, 0, 15), fieldAtomicDouble("frequenz_hz", freqHz_), fieldInt("rate", rateIdx_, 0, kRateCount - 1),
-                fieldInt("kurzwelle", hfMode_, 0, 2), fieldInt("verstaerkung_zehntel_db", gainTenth_, -1, 600), fieldBool("rtl_agc", rtlAgc_),
+                fieldInt("kurzwelle", hfMode_, 0, 2), fieldInt("verstaerkung_zehntel_db", gainTenth_, -2, 600), fieldBool("rtl_agc", rtlAgc_),
                 fieldInt("ppm", ppm_, -200, 200), fieldBool("bias_t", biasTee_)};
     }
     static Field fieldAtomicDouble(const char* k, std::atomic<double>& v) {
@@ -298,9 +348,9 @@ private:
     bool primed_ = false;
     std::atomic<uint32_t> underruns_{0}, dropped_{0};
     std::atomic<uint64_t> received_{0};
-    int device_ = 0, rateIdx_ = 4, hfMode_ = 0, gainTenth_ = -1, ppm_ = 0;
-    bool rtlAgc_ = false, biasTee_ = false;
-    std::vector<std::string> names_;
+    int device_ = 0, rateIdx_ = 4, hfMode_ = 0, gainTenth_ = sticks::kGainStick, ppm_ = 0, usedIdx_ = 0;
+    bool rtlAgc_ = false, biasTee_ = false, biasOn_ = false;   // ppm_ / biasTee_: only from old chains (now the stick's)
+    unsigned cfgVer_ = 0;
     mutable std::mutex mu_;
     std::string error_, model_, tuner_;
     std::vector<int> gains_;

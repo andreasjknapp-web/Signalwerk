@@ -47,6 +47,13 @@ Allgemeine Empfänger in USB – wird so abgestimmt, dass die Töne des Signals 
 | PSK31 | BPSK31 bis 8PSK250: liest **alle** PSK-Signale im Ton gleichzeitig, eine Zeile je Signal; Klick zeigt den Text groß |
 | CW (Morse) | liest **alle** Morsesignale im Ton gleichzeitig, Tempo je Sender gelernt; auch mit schmalem CW-Filter |
 
+### RTL-SDR-Sticks
+
+Unter **Einstellungen → RTL-SDR-Sticks** stehen alle angesteckten Sticks. Je Stick: eigener Name, Frequenzkorrektur (ppm), Standard-Verstärkung,
+Bias-T – das gilt für jedes Modul, das den Stick benutzt. Ein Stick kann nur von einem Modul gleichzeitig benutzt werden (RTL-SDR-Quelle oder
+Spektrum-Analysator); dort steht, wer ihn gerade hat, und „freigeben“ holt ihn zurück. Der Spektrum-Analysator hat einen Schalter „Analysator an“:
+aus, lässt er den Stick frei.
+
 ### Decoder am RTL-SDR-Stick (aus OnAir)
 
 Jeder hat einen IQ-Eingang und reicht das IQ unverändert weiter, kann also neben Empfänger und Explorer an denselben Stick. Er dekodiert

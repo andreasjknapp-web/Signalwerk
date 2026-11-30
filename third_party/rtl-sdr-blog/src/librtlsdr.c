@@ -1778,7 +1778,9 @@ int rtlsdr_read_sync(rtlsdr_dev_t *dev, void *buf, int len, int *n_read)
 	if (!dev)
 		return -1;
 
-	return libusb_bulk_transfer(dev->devh, 0x81, buf, len, n_read, BULK_TIMEOUT);
+	/* Signalwerk: wait at most a second (was: forever). A stick that stops delivering (pulled out, a USB hiccup) would otherwise
+	 * block the reading thread for good, and with it closing the stick and ending the program. */
+	return libusb_bulk_transfer(dev->devh, 0x81, buf, len, n_read, 1000);
 }
 
 static void LIBUSB_CALL _libusb_callback(struct libusb_transfer *xfer)

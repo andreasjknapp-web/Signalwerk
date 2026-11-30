@@ -265,7 +265,9 @@ void Rack::threadMain() {
 bool Rack::start(std::string* error) {
     if (running_.load()) return true;
     std::string firstErr;
-    for (Module* m : modules()) {
+    auto mods = modules();
+    std::stable_sort(mods.begin(), mods.end(), [](Module* a, Module* b) { return a->startOrder() < b->startOrder(); });
+    for (Module* m : mods) {
         Node* n;
         { std::lock_guard<std::mutex> lk(mu_); n = node(m->id); }
         std::string e;

@@ -7,6 +7,8 @@
 #include "dect2/sweep/sweep.h"
 #include "rtl-sdr.h"
 #include "ui/texture_pool.h"
+#include "core/sticks.h"
+#include "ui/stick_ui.h"
 #include "ui/widgets.h"
 #include <algorithm>
 #include <atomic>
@@ -121,11 +123,20 @@ ImU32 heat(float t) {
 
 class Analyser : public Module {
 public:
-    ~Analyser() override { stop(); if (tex_) ui::releaseTexture(tex_); }
+    ~Analyser() override { doStop(); if (tex_) ui::releaseTexture(tex_); }
     const char* typeId() const override { return "spectrum_analyser"; }
 
+    // the rack starts / stops the analyser; "an" says whether it sweeps (and holds its stick) meanwhile
     bool start(std::string* error) override {
-        stop();
+        wantRun_ = true;
+        startTried_ = true;
+        if (!on_) { doStop(); return true; }
+        return doStart(error);
+    }
+    void stop() override { wantRun_ = false; doStop(); }
+    std::string who() const { return title.empty() ? std::string("Spektrum-Analysator") : title; }
+    bool doStart(std::string* error) {
+        doStop();
         sp::SweepConfig c;
         c.startHz = std::min(lo_, hi_); c.stopHz = std::max(lo_, hi_);
         c.binHz = kBins[std::clamp(binIdx_, 0, 5)];
@@ -135,13 +146,24 @@ public:
         std::string err;
         if (fake_) src_ = std::make_unique<FakeSweepSource>();
         else {
-            auto r = std::make_unique<RtlSweepSource>();
-            if (!r->open(device_, 2.4e6, gainTenth_, ppm_, bias_, err)) {
+            const int count = (int)rtlsdr_get_device_count();
+            const int idx = std::clamp(device_, 0, std::max(0, count - 1));
+            std::string taker;
+            if (count > 0 && !sticks::claim(idx, id, who(), &taker))
+                err = "Der Stick „" + sticks::displayName(idx) + "“ wird gerade von „" + taker + "“ benutzt. Analysator ausschalten, einen anderen Stick wählen oder den Stick dort freigeben.";
+            else {
+                if (count > 0) migrate(idx);
+                const sticks::Config sc = sticks::config(idx);
+                auto r = std::make_unique<RtlSweepSource>();
+                const int g = gainTenth_ == sticks::kGainStick ? sc.gainTenth : gainTenth_;
+                if (r->open(idx, 2.4e6, g, sc.ppm, sc.bias, err)) { src_ = std::move(r); usedIdx_ = idx; claimed_ = true; }
+                else if (count > 0) sticks::release(idx, id);
+            }
+            if (!src_) {
                 std::lock_guard<std::mutex> lk(mu_); error_ = err;
                 if (error) *error = err;
                 return false;
             }
-            src_ = std::move(r);
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -149,22 +171,51 @@ public:
             if (c.startHz != cfgLo_ || c.stopHz != cfgHi_ || c.binHz != cfgBin_) { cur_ = sp::Sweep(); max_.clear(); avg_.clear(); nAvg_ = 0; history_.clear(); log_.clear(); clearTex_ = true; }
             cfgLo_ = c.startHz; cfgHi_ = c.stopHz; cfgBin_ = c.binHz;
         }
+        cfgVer_ = sticks::configVersion();
         cancel_.store(false);
         running_.store(true);
         thread_ = std::thread([this, c] {
             std::string e;
             sp::runSchedule(*src_, c, [this](const sp::Sweep& s) { took(s); return !cancel_.load(); }, e, &cancel_);
-            if (!e.empty() && !cancel_.load()) { std::lock_guard<std::mutex> lk(mu_); error_ = e; }
+            if (!e.empty() && !cancel_.load()) {
+                std::lock_guard<std::mutex> lk(mu_);
+                error_ = e == "the source ended" ? "Der Stick liefert keine Daten mehr (abgezogen, oder ein anderes Programm stört). Analysator aus- und wieder einschalten." : e;
+            }
+            // the sweep is over (error or cancel): the stick is closed at once, so other modules can have it
+            if (auto* r = dynamic_cast<RtlSweepSource*>(src_.get())) r->close();
             running_.store(false);
         });
         return true;
     }
-    void stop() override {
+    void doStop() {
         cancel_.store(true);
         if (thread_.joinable()) thread_.join();
         if (auto* r = dynamic_cast<RtlSweepSource*>(src_.get())) r->close();
         src_.reset();
+        if (claimed_) { sticks::release(usedIdx_, id); claimed_ = false; }
         running_.store(false);
+    }
+    // an old chain kept ppm and bias-T in the module: they belong to the stick now
+    void migrate(int idx) {
+        if (ppm_ == 0 && !bias_) return;
+        sticks::Config c = sticks::config(idx);
+        if (c.ppm == 0 && ppm_ != 0) c.ppm = ppm_;
+        if (bias_) c.bias = true;
+        sticks::setConfig(idx, c);
+        ppm_ = 0; bias_ = false;
+    }
+    // UI thread: switched off / on, the stick asked back, the stick's settings changed, a sweep that ended by itself
+    void housekeeping() {
+        if (fake_) return;
+        if (claimed_ && sticks::releaseRequested(usedIdx_, id)) {
+            on_ = false; doStop();
+            std::lock_guard<std::mutex> lk(mu_); error_ = "Stick freigegeben (Einstellungen): der Analysator ist ausgeschaltet.";
+            return;
+        }
+        if (!on_) { if (src_) doStop(); return; }
+        if (src_ && !running_.load()) { doStop(); return; }                                  // ended by an error: let the stick go, keep the message
+        if (wantRun_ && !src_ && !startTried_) { startTried_ = true; doStart(nullptr); }     // switched on again while the chain runs (one try)
+        if (src_ && running_.load() && sticks::configVersion() != cfgVer_) doStart(nullptr);   // new ppm / gain / bias-T: sweep again with them
     }
     // a finished sweep (sweep thread)
     void took(const sp::Sweep& s) {
@@ -374,7 +425,7 @@ public:
         if (ch && running_.load()) restartPending_ = true;
         if (restartPending_) {
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
-            if (ImGui::Button("Übernehmen (Durchlauf neu starten)")) { restartPending_ = false; start(nullptr); }
+            if (ImGui::Button("Übernehmen (Durchlauf neu starten)")) { restartPending_ = false; doStart(nullptr); }
         }
         ui::heading("Anzeige");
         ui::label("Max-Halten");
@@ -382,18 +433,40 @@ public:
         ui::label("Mittelwert");
         ch |= ui::toggle("##av", &showAvg_);
         ui::heading("Stick");
-        ImGui::BeginDisabled(running_.load());
-        ch |= ui::sliderI("Stick-Nummer", "##dev", &device_, 0, 7);
-        ui::label("Verstärkung");
-        bool autoG = gainTenth_ < 0;
-        if (ui::toggle("##ga", &autoG)) { gainTenth_ = autoG ? -1 : 300; ch = true; }
-        if (!autoG) { float g = gainTenth_ / 10.f; if (ui::sliderF("Stufe", "##g", &g, 0.f, 49.6f, "%.1f dB")) { gainTenth_ = (int)std::lround(g * 10); ch = true; } }
-        ch |= ui::sliderI("Korrektur", "##ppm", &ppm_, -100, 100, "%d ppm");
-        ui::label("Bias-T (5 V)");
-        ch |= ui::toggle("##bias", &bias_);
-        ImGui::EndDisabled();
+        ui::label("Analysator an");
+        if (ui::toggle("##on", &on_)) { ch = true; startTried_ = false; if (on_) { std::lock_guard<std::mutex> lk(mu_); error_.clear(); } }
+        ImGui::SameLine(); ui::help("Aus: der Analysator läuft nicht mit und lässt den Stick frei – z. B. für das RTL-SDR-Modul.");
+        {
+            const auto& list = sticks::list();
+            auto nameOf = [&](int i) {
+                std::string t = std::to_string(i + 1) + "  " + sticks::displayName(i);
+                const std::string u = sticks::userOf(i);
+                if (!u.empty() && !(claimed_ && i == usedIdx_)) t += "  (benutzt von " + u + ")";
+                return t;
+            };
+            ui::label("Stick");
+            const std::string shown = list.empty() ? "kein Stick gefunden" : nameOf(std::clamp(device_, 0, (int)list.size() - 1));
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (ImGui::BeginCombo("##dev", shown.c_str())) {
+                for (const auto& x : list)
+                    if (ImGui::Selectable(nameOf(x.index).c_str(), x.index == device_)) { device_ = x.index; ch = true; if (src_) doStart(nullptr); }
+                ImGui::EndCombo();
+            }
+            const char* modes[] = {"wie Stick", "automatisch", "von Hand"};
+            int mode = gainTenth_ == sticks::kGainStick ? 0 : gainTenth_ < 0 ? 1 : 2;
+            ui::label("Verstärkung");
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (ImGui::Combo("##gm", &mode, modes, 3)) { gainTenth_ = mode == 0 ? sticks::kGainStick : mode == 1 ? -1 : 300; ch = true; restartPending_ = running_.load(); }
+            if (gainTenth_ >= 0) { float g = gainTenth_ / 10.f; if (ui::sliderF("Stufe", "##g", &g, 0.f, 49.6f, "%.1f dB")) { gainTenth_ = (int)std::lround(g * 10); ch = true; restartPending_ = running_.load(); } }
+            if (!list.empty() && ImGui::CollapsingHeader("Einstellungen des Sticks (Korrektur, Bias-T, Verstärkung)")) {
+                ImGui::Indent(8 * dpi);
+                ui::stickPanel(std::clamp(device_, 0, (int)list.size() - 1));
+                ImGui::Unindent(8 * dpi);
+            }
+        }
         ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
-        ImGui::TextWrapped("Der Analysator nimmt den Stick für sich: ein RTL-SDR-Modul in derselben Kette darf nicht denselben Stick benutzen.");
+        ImGui::TextWrapped("Ein Stick kann nur von einem Modul benutzt werden. Läuft ein RTL-SDR-Modul auf demselben Stick, bekommt es ihn zuerst; "
+                           "den Analysator dann ausschalten oder einen zweiten Stick wählen.");
         ImGui::PopStyleColor();
         ui::heading("Signale");
         signalTable(200 * dpi);
@@ -427,6 +500,7 @@ public:
         if (!error_.empty()) ImGui::TextColored(col::v(col::bad), "%s", error_.c_str());
     }
     void drawWindows() override {
+        housekeeping();
         if (!bigOpen_) return;
         const float dpi = ImGui::GetStyle().FontScaleDpi;
         ImGui::SetNextWindowSize(ImVec2(1200 * dpi, 720 * dpi), ImGuiCond_FirstUseEver);
@@ -452,14 +526,15 @@ public:
     }
     std::string status() const override {
         char t[96];
-        std::snprintf(t, sizeof t, "%.1f–%.1f MHz%s", std::min(lo_, hi_) / 1e6, std::max(lo_, hi_) / 1e6, running_.load() ? "  ·  läuft" : "");
+        std::snprintf(t, sizeof t, "%.1f–%.1f MHz%s", std::min(lo_, hi_) / 1e6, std::max(lo_, hi_) / 1e6, !on_ ? "  ·  aus (Stick frei)" : running_.load() ? "  ·  läuft" : "");
         return t;
     }
     bool hasProblem() const override { std::lock_guard<std::mutex> lk(mu_); return !error_.empty(); }
     std::vector<Field> fields() override {
         return {fieldDouble("von_hz", lo_), fieldDouble("bis_hz", hi_), fieldInt("aufloesung", binIdx_, 0, 5), fieldInt("verweilzeit", dwellIdx_, 0, 4),
                 fieldDouble("schwelle_db", thrDb_), fieldBool("max_halten", showMax_), fieldBool("mittelwert", showAvg_), fieldInt("stick", device_, 0, 7),
-                fieldInt("verstaerkung_zehntel_db", gainTenth_, -1, 600), fieldInt("ppm", ppm_, -200, 200), fieldBool("bias_t", bias_), fieldBool("grosses_fenster", bigOpen_)};
+                fieldInt("verstaerkung_zehntel_db", gainTenth_, -2, 600), fieldInt("ppm", ppm_, -200, 200), fieldBool("bias_t", bias_), fieldBool("grosses_fenster", bigOpen_),
+                fieldBool("an", on_)};
     }
     static Field fieldDouble(const char* k, double& v) {
         return {k, [&v] { char t[32]; std::snprintf(t, sizeof t, "%.0f", v); return std::string(t); }, [&v](const std::string& s) { try { v = std::stod(s); } catch (...) {} }};
@@ -475,7 +550,9 @@ private:
     std::thread thread_;
     std::atomic<bool> cancel_{false}, running_{false};
     double lo_ = 87.5e6, hi_ = 108e6, thrDb_ = 8, cfgLo_ = 0, cfgHi_ = 0, cfgBin_ = 0;
-    int binIdx_ = 3, dwellIdx_ = 1, device_ = 0, gainTenth_ = -1, ppm_ = 0;
+    int binIdx_ = 3, dwellIdx_ = 1, device_ = 0, gainTenth_ = sticks::kGainStick, ppm_ = 0, usedIdx_ = 0;
+    unsigned cfgVer_ = 0;
+    bool on_ = true, wantRun_ = false, claimed_ = false, startTried_ = false;   // ppm_ / bias_: only from old chains (now the stick's)
     bool bias_ = false, showMax_ = true, showAvg_ = false, bigOpen_ = false, fake_ = false, restartPending_ = false;
     double zoom_ = 1, pan_ = 0, copied_ = 0, copiedAt_ = -10;
     mutable std::mutex mu_;

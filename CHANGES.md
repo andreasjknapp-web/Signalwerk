@@ -238,3 +238,25 @@ Die Daten lieferte OnAirs ADS-B-Empfänger schon; neu ist, was Signalwerk davon 
 `tests/test_map_view.cpp`: Web Mercator in beide Richtungen (auch an den Rändern, Zoom 3–15), Frankfurt in Kachel 8/134/86, Abstände in km,
 eine Kachel aus dem Zwischenspeicher dekodiert (ohne Netz). `tests/test_rtl_decoders.cpp`: mit eigenem Standort Entfernung und Richtung
 eines nach Osten fliegenden Flugzeugs (20 km, 67°), seine Spur und die gezählten Positionen der Reichweite.
+
+## Signalwerk: RTL-SDR-Sticks zentral verwaltet (30.11.2026)
+
+### Fehlerbehebung
+
+| Problem | Ursache | Behebung |
+|---|---|---|
+| Nach Benutzen des Spektrum-Analysators startet das RTL-SDR-Modul nicht mehr („Stick lässt sich nicht öffnen“), auch nach Programmneustart | Der Analysator bleibt in der gespeicherten Kette, läuft bei jedem Start mit und öffnet den Stick – oft vor dem RTL-SDR-Modul. Er ließ sich nicht ausschalten und gab den Stick auch nach einem Fehler nicht frei. | Stick-Verwaltung: ein Modul je Stick, das zweite sagt, wer ihn hat; das RTL-SDR-Modul startet zuerst; der Analysator hat einen Schalter „Analysator an“ und gibt den Stick bei Fehler oder Ausschalten sofort frei |
+| Programm hängt beim Beenden oder beim Neustart des Durchlaufs, wenn der Stick keine Daten mehr liefert | `rtlsdr_read_sync` (RTL-SDR-Blog-Treiber) wartete ohne Zeitgrenze | höchstens 1 s warten, dann meldet der Analysator „Der Stick liefert keine Daten mehr“ |
+
+### Neu
+
+- **Einstellungen → RTL-SDR-Sticks:** alle gefundenen Sticks mit Hersteller, Seriennummer und eigenem Namen; je Stick Frequenzkorrektur (ppm),
+  Standard-Verstärkung und Bias-T, gespeichert in `%APPDATA%\Signalwerk\sticks.ini` (je Seriennummer); wer den Stick gerade benutzt, mit „freigeben“.
+  Änderungen gelten sofort für das Modul, das den Stick benutzt. Dieselben Einstellungen auch im RTL-SDR-Modul und im Analysator (aufklappbar).
+- Verstärkung im Modul: „wie Stick“ (neu, Voreinstellung), „automatisch“ oder „von Hand“. ppm und Bias-T aus alten Ketten wandern beim ersten Start in die Stick-Einstellungen.
+- RTL-SDR-Modul: „Neu verbinden“, wenn der Stick nicht offen ist.
+
+### Prüfung
+
+`tests/test_sticks.cpp`: Einstellungen überstehen einen Neustart, ein zweites Modul bekommt einen belegten Stick nicht (und erfährt, wer ihn hat),
+„freigeben“ erreicht nur das Modul, das den Stick hält, danach kann ein anderes ihn nehmen.
