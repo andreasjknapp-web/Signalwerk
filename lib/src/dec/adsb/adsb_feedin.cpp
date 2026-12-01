@@ -2,11 +2,12 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 // Signalwerk: from OnAir core/src/adsb/adsb_feedin.cpp; the sink gets the Beast signal byte too
 
-#include "dect2/common/thread_name.h"
+#include "../net/netcompat.h"   // first: winsock2.h before anything brings windows.h
 #include "dect2/adsb/adsb_feedin.h"
 #include "dect2/adsb/adsb_msg.h"
 #include "../net/netcompat.h"
 #include "../net/tcp_client.h"
+#include "dect2/common/thread_name.h"   // after winsock2.h (it pulls in windows.h)
 #include <algorithm>
 #include <cctype>
 #include <cerrno>

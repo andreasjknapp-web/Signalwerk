@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Signalwerk: ADS-B from a receiver on the network (a Raspberry Pi with readsb): a local server sends Beast frames, the receiver
 // takes them without any IQ (its clock follows the computer), the aircraft appears with callsign, position and the Beast signal level.
-#include "dect2/adsb/adsb_encode.h"
-#include "dect2/adsb/adsb_rx.h"
-#include "dect2/adsb/adsb_tel.h"
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-#include <thread>
-#include <vector>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -26,6 +16,16 @@ typedef SOCKET sock_t;
 typedef int sock_t;
 #define CLOSE ::close
 #endif
+#include "dect2/adsb/adsb_encode.h"
+#include "dect2/adsb/adsb_rx.h"
+#include "dect2/adsb/adsb_tel.h"
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+#include <vector>
 
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { std::printf("FAIL %s:%d: ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); fails++; } } while (0)
