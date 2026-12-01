@@ -181,7 +181,7 @@ public:
         if (!in[0]) { out[0].iq.clear(); out[0].silent = true; return; }
         out[0].copyFrom(*in[0]);
         const uint32_t seq = mySeq_.load(std::memory_order_acquire);
-        if (seq > out[0].markSeq) { out[0].markSeq = seq; out[0].markHz = myHz_.load(std::memory_order_relaxed); }
+        if (seq > out[0].markSeq) { out[0].markSeq = seq; out[0].markHz = myHz_.load(std::memory_order_relaxed); out[0].markMode = -1; }
         if (in[0]->silent || in[0]->iq.empty()) return;
         centre_.store(in[0]->centreHz, std::memory_order_relaxed);
         rate_.store(in[0]->iqRate, std::memory_order_relaxed);

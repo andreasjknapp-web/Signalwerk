@@ -322,3 +322,18 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 ### Prüfung
 - `tests/test_speech_chain.cpp`: Rauschboden ±3 dB, Präsenz-Anhebung ≈ 6 dB, Begrenzer, Vorher/Nachher = Eingang;
   DeepFilterNet (in der Windows-CI Pflicht): weißes Rauschen > 15 dB gedämpft, 12-dB-Grenze wird eingehalten.
+
+## Paket 10a: Sender-Wecker, RTTY, Wetterfax-Galerie (01.12.2026)
+
+### Fehlerbehebung
+| # | Problem | Ursache | Behebung | Vorher | Nachher |
+|---|---|---|---|---|---|
+| 10a-1 | RTTY „Automatisch“ fand nie etwas anderes als 45,45 Bd / 170 Hz | Das Modul schaltete die Automatik ein und setzte danach Geschwindigkeit, Shift und Polarität – das schaltet sie im Decoder wieder aus | Handwerte nur ohne Automatik, Automatik zuletzt; eine Auswahl von Hand schaltet die Automatik aus | DWD 50 Bd / 450 Hz und umgekehrte Polarität: kein Klartext | beide gelesen (`test_decoders rtty_dwd`, `rtty_rev`) |
+
+### Neu
+- **Sender-Wecker** (`app/modules/wecker.cpp`): melden (Wache im IQ-Band, ein Alarm je Auftauchen) und einschalten (Zeitfenster UTC,
+  SDR + Empfänger + Betriebsart, danach zurück). Die Betriebsart reist mit der Marke (`Signal::markMode`) zum Empfänger.
+- **Wetterfax-Galerie** mit Film derselben Karte (Sendezeit ±10 min).
+
+### Prüfung
+- `tests/test_wecker.cpp`, `tests/test_fax_gallery.cpp`, `tests/test_decoders.cpp` (neu: rtty_dwd, rtty_rev).

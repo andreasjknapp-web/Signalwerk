@@ -42,6 +42,7 @@ struct Signal {
     // a frequency picked by clicking in a spectrum explorer: receivers further down take it over when markSeq changes
     double markHz = 0;
     uint32_t markSeq = 0;
+    int markMode = -1;             // with the mark: the receiver's mode (0 AM, 1 USB, 2 LSB, 3 CW, 4 NFM, 5 WFM), -1 = keep
     void copyFrom(const Signal& s);   // without allocating
 };
 

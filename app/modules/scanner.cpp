@@ -55,10 +55,10 @@ public:
         out[0].copyFrom(*in[0]);
         // the mark: a click upstream (explorer) wins when it is new, else the scanner's own
         const uint32_t up = in[0]->markSeq;
-        if (up != 0 && up != lastUp_) { lastUp_ = up; outSeq_ = up; outHz_ = in[0]->markHz; }
+        if (up != 0 && up != lastUp_) { lastUp_ = up; outSeq_ = up; outHz_ = in[0]->markHz; outMode_ = in[0]->markMode; }
         const uint32_t mine = mySeq_.load(std::memory_order_acquire);
-        if (mine != lastMine_) { lastMine_ = mine; outSeq_ = 0x40000000u + mine; outHz_ = myHz_.load(std::memory_order_relaxed); }
-        if (outSeq_) { out[0].markSeq = outSeq_; out[0].markHz = outHz_; }
+        if (mine != lastMine_) { lastMine_ = mine; outSeq_ = 0x40000000u + mine; outHz_ = myHz_.load(std::memory_order_relaxed); outMode_ = -1; }
+        if (outSeq_) { out[0].markSeq = outSeq_; out[0].markHz = outHz_; out[0].markMode = outMode_; }
         if (in[0]->silent || in[0]->iq.empty()) return;
         uint64_t p = pos_.load(std::memory_order_relaxed);
         if (in[0]->centreHz != centre_.load(std::memory_order_relaxed) || in[0]->iqRate != rate_.load(std::memory_order_relaxed)) {
@@ -360,6 +360,7 @@ private:
     std::atomic<uint32_t> mySeq_{0};
     std::atomic<double> myHz_{0};
     uint32_t lastUp_ = 0, lastMine_ = 0, outSeq_ = 0;
+    int outMode_ = -1;
     double outHz_ = 0;
 
     // UI side

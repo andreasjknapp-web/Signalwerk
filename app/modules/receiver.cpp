@@ -142,7 +142,10 @@ public:
         // a click in a spectrum explorer further up
         if (s->markSeq != 0 && s->markSeq != lastMark_) {
             lastMark_ = s->markSeq;
-            if (follow_.load(std::memory_order_relaxed)) freqHz_.store(s->markHz);
+            if (follow_.load(std::memory_order_relaxed)) {
+                freqHz_.store(s->markHz);
+                if (s->markMode >= 0 && s->markMode < (int)MCount) pendingMode_.store(s->markMode);   // the UI thread takes it over (drawWindows)
+            }
         }
         centreHz_.store(s->centreHz);
         rateIn_.store(s->iqRate);
@@ -350,6 +353,8 @@ public:
         freqHz_.store(dir > 0 ? (std::floor(f / st + 1e-9) + 1) * st : (std::ceil(f / st - 1e-9) - 1) * st);
     }
     void drawWindows() override {
+        const int pm = pendingMode_.exchange(-1);
+        if (pm >= 0 && pm != ui_.mode) { ui_.mode = pm; changed(); }
         RxMark m;
         m.id = id; m.hz = freqHz_.load(); m.lo = chanLo_.load(); m.hi = chanHi_.load();
         m.label = title.empty() ? kModeShort[ui_.mode] : title + " · " + kModeShort[ui_.mode];
@@ -426,6 +431,7 @@ private:
     std::atomic<bool> cfgDirty_{true};
     std::atomic<double> freqHz_{7100000.0}, centreHz_{0}, rateIn_{0}, chanLo_{-4500}, chanHi_{4500};
     std::atomic<bool> follow_{true}, inRange_{false}, sqOut_{false};
+    std::atomic<int> pendingMode_{-1};
     std::atomic<float> levelOut_{-200.f};
     std::atomic<uint32_t> underruns_{0};
     int step_ = 2;

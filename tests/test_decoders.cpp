@@ -71,6 +71,26 @@ int main(int argc, char** argv) {
         std::printf("RTTY: %s\n  ...%s\n", m->status().c_str(), tail(t).c_str());
         CHECK(has(t, "QUICK BROWN FOX"), "RTTY text missing");
     }
+    if (want("rtty_dwd")) {   // DWD Pinneberg: 50 Bd, 450 Hz, tones 1275 / 1725 Hz – automatic search, nothing set by hand
+        std::unique_ptr<Module> m{makeRtty()};
+        std::string text;
+        for (int i = 0; i < 6; i++) text += dect2::kRttyTestText;
+        Up6 g(dect2::makeRttyTxAudio(text, 1, 3, false, 1275), 0.03f);
+        run(m.get(), 40, [&](float* o, int n) { g(o, n); });
+        const std::string t = decoderText(m.get());
+        std::printf("RTTY DWD: %s\n  ...%s\n", m->status().c_str(), tail(t).c_str());
+        CHECK(has(t, "QUICK BROWN FOX"), "RTTY 50 Bd / 450 Hz text missing");
+    }
+    if (want("rtty_rev")) {   // 45.45 Bd / 170 Hz with the tones the other way round (LSB instead of USB)
+        std::unique_ptr<Module> m{makeRtty()};
+        std::string text;
+        for (int i = 0; i < 6; i++) text += dect2::kRttyTestText;
+        Up6 g(dect2::makeRttyTxAudio(text, 0, 0, true, 1500), 0.03f);
+        run(m.get(), 40, [&](float* o, int n) { g(o, n); });
+        const std::string t = decoderText(m.get());
+        std::printf("RTTY umgekehrt: %s\n  ...%s\n", m->status().c_str(), tail(t).c_str());
+        CHECK(has(t, "QUICK BROWN FOX"), "RTTY reversed text missing");
+    }
     if (want("olivia")) {   // Olivia 8 / 250 at 1500 Hz
         std::unique_ptr<Module> m{makeKbd()};
         kbdTestSet(m.get(), dect2::KbdOlivia, 2, 1, 1500);

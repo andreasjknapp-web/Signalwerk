@@ -24,6 +24,7 @@
 #include "dect2/psk/psk_tel.h"
 #include "ui/texture_pool.h"
 #include "ui/widgets.h"
+#include "stb_image.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -31,7 +32,9 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <chrono>
 #include <filesystem>
+#include <map>
 #include <mutex>
 
 namespace sw {
@@ -187,10 +190,44 @@ const char* const kIocNames[] = {"aus dem Startton", "576", "288"};
 const int kIoc[] = {0, 576, 288};
 const char* const kFaxState[] = {"wartet auf den Startton", "Phasing (Zeilenanfang suchen)", "empfängt", "beendet"};
 
+// the gallery: every saved chart, oldest first; the film plays the same chart day after day (same transmission time, +-10 min)
+struct FaxPic { std::string path, label; int minute = 0; long long key = 0; };
+std::vector<FaxPic> scanFaxFolder(const std::string& dir) {
+    std::vector<FaxPic> v;
+    std::error_code ec;
+    for (fs::directory_iterator it(utf8Path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = pathUtf8(it->path().filename());
+        int Y, M, D, h, m, sec;
+        if (name.size() < 10 || name.substr(name.size() - 4) != ".png") continue;
+        if (std::sscanf(name.c_str(), "Wetterfax_%d-%d-%d_%2d%2d%2d", &Y, &M, &D, &h, &m, &sec) != 6) continue;
+        FaxPic p;
+        p.path = pathUtf8(it->path());
+        p.minute = h * 60 + m;
+        p.key = ((((long long)Y * 100 + M) * 100 + D) * 10000 + h * 100 + m) * 100 + sec;
+        char b[48]; std::snprintf(b, sizeof b, "%02d.%02d.%04d  %02d:%02d", D, M, Y, h, m);
+        p.label = b;
+        v.push_back(p);
+    }
+    std::sort(v.begin(), v.end(), [](const FaxPic& a, const FaxPic& b) { return a.key < b.key; });
+    return v;
+}
+std::vector<int> faxFilm(const std::vector<FaxPic>& v, int sel, bool sameSlot) {
+    std::vector<int> f;
+    for (int i = 0; i < (int)v.size(); i++) {
+        if (sameSlot && sel >= 0 && sel < (int)v.size()) {
+            int d = std::abs(v[(size_t)i].minute - v[(size_t)sel].minute);
+            d = std::min(d, 1440 - d);
+            if (d > 10) continue;
+        }
+        f.push_back(i);
+    }
+    return f;
+}
+
 class FaxModule : public DecoderBase {
 public:
     FaxModule() { fax_.configure(12000.0); front_.configure(48000.0); front_.setOffsetHz(0); dir_ = docsDir("Wetterfax"); }
-    ~FaxModule() override { if (tex_) ui::releaseTexture(tex_); }
+    ~FaxModule() override { if (tex_) ui::releaseTexture(tex_); if (gtex_) ui::releaseTexture(gtex_); }
     const char* typeId() const override { return "fax"; }
     const char* fileTag() const override { return "Wetterfax"; }
     void feed(const float* x, int n) override {
@@ -223,6 +260,7 @@ public:
         const std::string p = pathUtf8(utf8Path(dir_) / ("Wetterfax_" + stamp() + ".png"));
         const bool ok = writePngGray(p, im.width, im.height, im.pix.data());
         lastSaved_ = ok ? p : "konnte nicht speichern: " + p;
+        galDirty_ = true;
         return ok;
     }
     std::string saveText() override {
@@ -235,6 +273,11 @@ public:
     void clearAll() override { resetReq_.store(true); std::lock_guard<std::mutex> lk(mu_); img_ = dect2::FaxImage(); texDirty_ = true; }
     void view(float h) override {
         const float dpi = ImGui::GetStyle().FontScaleDpi;
+        if (ImGui::RadioButton("Empfang", !gallery_)) gallery_ = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Galerie", gallery_)) { gallery_ = true; galDirty_ = true; }
+        h -= ImGui::GetFrameHeightWithSpacing();
+        if (gallery_) { galleryView(h); return; }
         std::lock_guard<std::mutex> lk(mu_);
         ImGui::PushStyleColor(ImGuiCol_Text, st_.state == 2 ? col::accent : col::dim);
         ImGui::TextWrapped("%s  ·  %d Zeilen  ·  %d U/min, IOC %d  ·  Ton %.0f Hz  ·  Schwarz bei %.0f Hz%s", kFaxState[std::clamp(st_.state, 0, 3)], st_.lines, st_.lpm, st_.ioc,
@@ -293,10 +336,108 @@ public:
     }
     std::vector<Field> fields() override {
         auto v = baseFields();
+        v.push_back(fieldBool("galerie_gleiche_karte", sameSlot_));
+        v.push_back(fieldFloat("galerie_bilder_s", fps_, 0.5f, 8.f));
         for (auto& f : {fieldInt("upm", lpm_, 0, 4), fieldInt("ioc", ioc_, 0, 2), fieldBool("schraeglauf_auto", autoSlant_), fieldBool("rauschfilter", noiseFilter_), fieldBool("speichern", autoSave_)}) v.push_back(f);
         return v;
     }
     void applySettings() override { dirty_.store(true); }
+    // ------------------------------------------------ the gallery
+    struct Small { int w = 0, h = 0; std::vector<uint8_t> pix; };
+    const Small* picture(const std::string& path) {
+        auto it = cache_.find(path);
+        if (it != cache_.end()) return &it->second;
+        if (cache_.size() > 150) cache_.clear();
+        Small sm;
+        FILE* f = openUtf8(path, "rb");
+        if (f) {
+            std::vector<unsigned char> bytes;
+            unsigned char buf[65536];
+            size_t n;
+            while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) bytes.insert(bytes.end(), buf, buf + n);
+            std::fclose(f);
+            int w = 0, h = 0, c = 0;
+            if (unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &c, 1)) {
+                // down to the texture size (box average), so a long film stays small in memory
+                const float sc = std::min(1.f, std::min((float)kTex / w, (float)kTex / h));
+                sm.w = std::max(1, (int)(w * sc)); sm.h = std::max(1, (int)(h * sc));
+                sm.pix.resize((size_t)sm.w * sm.h);
+                for (int y = 0; y < sm.h; y++) {
+                    const int y0 = (int)(y / sc), y1 = std::max(y0 + 1, std::min(h, (int)((y + 1) / sc)));
+                    for (int x = 0; x < sm.w; x++) {
+                        const int x0 = (int)(x / sc), x1 = std::max(x0 + 1, std::min(w, (int)((x + 1) / sc)));
+                        unsigned sum = 0, k = 0;
+                        for (int yy = y0; yy < y1; yy++) for (int xx = x0; xx < x1; xx++) { sum += px[(size_t)yy * w + xx]; k++; }
+                        sm.pix[(size_t)y * sm.w + x] = (uint8_t)(sum / std::max(1u, k));
+                    }
+                }
+                stbi_image_free(px);
+            }
+        }
+        return &(cache_[path] = std::move(sm));
+    }
+    void galleryView(float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        if (galDirty_) { galDirty_ = false; pics_ = scanFaxFolder(dir_); if (sel_ >= (int)pics_.size() || sel_ < 0) sel_ = (int)pics_.size() - 1; shown_ = ""; }
+        if (pics_.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
+            ImGui::TextWrapped("Noch keine gespeicherten Wetterkarten im Ordner %s. Jedes fertige Bild landet hier (\"Bilder speichern\" an).", dir_.c_str());
+            ImGui::PopStyleColor();
+            return;
+        }
+        // the film: the pictures of the same chart (same transmission time) one after the other
+        const std::vector<int> film = faxFilm(pics_, sel_, sameSlot_);
+        if (ImGui::Button(playing_ ? "Anhalten" : "Film abspielen")) { playing_ = !playing_; nextAt_ = 0; if (playing_ && !film.empty() && (film.back() == sel_)) sel_ = film.front(); }
+        ImGui::SameLine();
+        ImGui::Checkbox("nur dieselbe Karte", &sameSlot_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Nur die Bilder mit derselben Sendezeit (±10 min) – das ist jeden Tag dieselbe Karte, so sieht man die Zugbahn der Tiefs.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(110 * dpi);
+        ImGui::SliderFloat("##fps", &fps_, 0.5f, 8.f, "%.1f Bilder/s");
+        ImGui::SameLine();
+        ImGui::Text("%d Bilder", (int)film.size());
+        if (playing_ && !film.empty()) {
+            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (now >= nextAt_) {
+                nextAt_ = now + 1.0 / std::max(0.5f, fps_);
+                auto it = std::find(film.begin(), film.end(), sel_);
+                sel_ = (it == film.end() || it + 1 == film.end()) ? film.front() : *(it + 1);
+            }
+        }
+        const float listW = 190 * dpi, hh = std::max(80.f, h - ImGui::GetFrameHeightWithSpacing());
+        ImGui::BeginChild("##galist", ImVec2(listW, hh), ImGuiChildFlags_Borders);
+        for (int i = (int)pics_.size() - 1; i >= 0; i--) {
+            const bool inFilm = std::find(film.begin(), film.end(), i) != film.end();
+            if (!inFilm) ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
+            if (ImGui::Selectable((pics_[(size_t)i].label + "##" + std::to_string(i)).c_str(), i == sel_)) { sel_ = i; playing_ = false; }
+            if (!inFilm) ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(a, ImVec2(a.x + w, a.y + hh), col::rgb(19, 22, 27), 4 * dpi);
+        if (sel_ >= 0 && sel_ < (int)pics_.size()) {
+            const Small* p = picture(pics_[(size_t)sel_].path);
+            if (p && p->w > 0) {
+                if (!gtex_) gtex_ = ui::takeTexture(kTex, kTex);
+                if (shown_ != pics_[(size_t)sel_].path) {
+                    shown_ = pics_[(size_t)sel_].path;
+                    for (int y = 0; y < p->h; y++) {
+                        auto* px = (uint32_t*)gtex_->GetPixelsAt(0, y);
+                        for (int x = 0; x < p->w; x++) { const uint8_t g = p->pix[(size_t)y * p->w + x]; px[x] = IM_COL32(g, g, g, 255); }
+                    }
+                    ui::queueTextureRows(gtex_, 0, p->h);
+                }
+                const float s2 = std::min(w / p->w, (hh - 20 * dpi) / p->h);
+                dl->AddImage(gtex_->GetTexRef(), a, ImVec2(a.x + p->w * s2, a.y + p->h * s2), ImVec2(0, 0), ImVec2((float)p->w / kTex, (float)p->h / kTex));
+                dl->AddText(ImVec2(a.x + 6, a.y + hh - 18 * dpi), col::dim, pics_[(size_t)sel_].label.c_str());
+            } else dl->AddText(ImVec2(a.x + 8, a.y + 8), col::warn, "Bild nicht lesbar");
+        }
+        ImGui::Dummy(ImVec2(w, hh));
+    }
+
     // tests
     dect2::FaxStatus testStatus() { std::lock_guard<std::mutex> lk(mu_); return st_; }
     dect2::FaxImage testImage() { std::lock_guard<std::mutex> lk(mu_); return img_; }
@@ -319,6 +460,15 @@ private:
     uint64_t imgSeq_ = 0;
     std::string dir_, lastSaved_;
     ImTextureData* tex_ = nullptr;
+    // the gallery
+    bool gallery_ = false, galDirty_ = true, playing_ = false, sameSlot_ = true;
+    float fps_ = 2.f;
+    double nextAt_ = 0;
+    int sel_ = -1;
+    std::vector<FaxPic> pics_;
+    std::map<std::string, Small> cache_;
+    std::string shown_;
+    ImTextureData* gtex_ = nullptr;
 };
 
 // ================================================================ NAVTEX
@@ -455,7 +605,11 @@ public:
     void feed(const float* x, int n) override {
         if (dirty_.exchange(false)) {
             std::lock_guard<std::mutex> lk(cfgMu_);
-            dec_.setAuto(auto_); dec_.setBaudIndex(baud_); dec_.setShiftIndex(shift_); dec_.setReverse(reverse_); dec_.setUnshiftOnSpace(uos_);
+            // the hand settings switch the decoder's automatic off – so they go in first, automatic last (fix 10a: before, "Automatisch"
+            // never ran and only 45,45 Bd / 170 Hz was read)
+            if (!auto_) { dec_.setBaudIndex(baud_); dec_.setShiftIndex(shift_); dec_.setReverse(reverse_); }
+            dec_.setUnshiftOnSpace(uos_);
+            dec_.setAuto(auto_);
         }
         if (lockReq_.exchange(false)) dec_.autoLock();
         if (clearReq_.exchange(false)) dec_.clearText();
@@ -480,9 +634,11 @@ public:
         ImGui::SameLine();
         if (ImGui::SmallButton("jetzt einrasten")) lockReq_.store(true);
         ImGui::SameLine(); ui::help("Sucht Geschwindigkeit, Shift und Polarität aus den letzten Sekunden (braucht etwa 6 s Signal).");
-        c |= ui::comboI("Geschwindigkeit", "##baud", &baud_, kBaudNames, 4);
-        c |= ui::comboI("Shift", "##shift", &shift_, kShiftNames, 6);
-        ui::label("umgekehrt"); c |= ui::toggle("##rev", &reverse_);
+        // by hand: a choice here switches the automatic off (it would overwrite the choice)
+        bool hand = ui::comboI("Geschwindigkeit", "##baud", &baud_, kBaudNames, 4);
+        hand |= ui::comboI("Shift", "##shift", &shift_, kShiftNames, 6);
+        ui::label("umgekehrt"); hand |= ui::toggle("##rev", &reverse_);
+        if (hand) { auto_ = false; c = true; }
         ui::label("Leerzeichen → Buchstaben"); c |= ui::toggle("##uos", &uos_);
         ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
         ImGui::TextWrapped("Wetter: DWD Pinneberg 147,3 kHz (50 Bd, 85 Hz), 4583 / 7646 / 10100,8 kHz (50 Bd, 450 Hz). Amateurfunk: 45,45 Bd, 170 Hz, z. B. um 14,080 MHz.");
@@ -738,6 +894,12 @@ private:
 }  // namespace
 
 Module* makeFax() { return new FaxModule(); }
+std::vector<std::string> faxTestFilm(const std::string& dir, int sel, bool sameSlot) {
+    const auto v = scanFaxFolder(dir);
+    std::vector<std::string> r;
+    for (int i : faxFilm(v, sel < 0 ? (int)v.size() + sel : sel, sameSlot)) r.push_back(v[(size_t)i].label);
+    return r;
+}
 Module* makeNavtex() { return new NavtexModule(); }
 Module* makeRtty() { return new RttyModule(); }
 Module* makeKbd() { return new KbdModule(); }

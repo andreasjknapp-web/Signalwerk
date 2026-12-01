@@ -107,6 +107,12 @@ static void openFolder(const std::string& folder) {
     ShellExecuteW(nullptr, L"open", toWide(folder).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+// the station alarm and others: a sound and the task bar button flashing until the window comes to the front
+static void notify(const std::string&, const std::string&) {
+    MessageBeep(MB_ICONASTERISK);
+    if (GetForegroundWindow() != g_hwnd) { FLASHWINFO f{sizeof f, g_hwnd, FLASHW_ALL | FLASHW_TIMERNOFG, 0, 0}; FlashWindowEx(&f); }
+}
+
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 static LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -147,6 +153,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     sw::gFileDialog = openFileDialog;
     sw::gSaveDialog = saveFileDialog;
     sw::gOpenFolder = openFolder;
+    sw::gNotify = notify;
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     if (!createDevice(hwnd)) {

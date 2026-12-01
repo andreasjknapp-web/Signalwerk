@@ -44,6 +44,17 @@ bool deepFilterTestReady(Module* m, int ms, std::string* why);   // tests: waits
 void deepFilterTestSet(Module* m, bool automatic, float limDb);
 Module* makeSpeechProcessor();
 float speechTestFloor(Module* m);
+// Paket 10a: the weather fax gallery (decoders.cpp): the film's pictures (labels), sel < 0 counts from the newest
+std::vector<std::string> faxTestFilm(const std::string& dir, int sel, bool sameSlot);
+// Paket 10a: the station alarm (wecker.cpp)
+Module* makeWecker();
+void weckerTestSet(Module* m, const std::string& entries, float thrDb);   // "name~khz~mode~action~times~on|..."
+void weckerTestTick(Module* m, double now, int utcMinute);
+std::vector<std::string> weckerTestAlerts(Module* m);
+bool weckerTestInWindow(const std::string& times, int minute);
+// a notice outside the window (Windows: a sound and a flashing task bar button), set by main
+using NotifyFn = void (*)(const std::string& title, const std::string& text);
+extern NotifyFn gNotify;
 // stage 8: the frequency scanner (scanner.cpp)
 Module* makeScanner();
 void scannerTestSet(Module* m, int mode, double startKHz, double stopKHz, double stepKHz, const std::string& list, int bwIdx, float sqlDb, float hangS);

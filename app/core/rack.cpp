@@ -52,7 +52,7 @@ struct Rack::Node {
 void Signal::copyFrom(const Signal& s) {
     if (audio.size() == s.audio.size()) std::memcpy(audio.data(), s.audio.data(), sizeof(float) * audio.size());
     iq.assign(s.iq.begin(), s.iq.end());   // within the reserved capacity: no allocation
-    silent = s.silent; iqRate = s.iqRate; centreHz = s.centreHz; markHz = s.markHz; markSeq = s.markSeq;
+    silent = s.silent; iqRate = s.iqRate; centreHz = s.centreHz; markHz = s.markHz; markSeq = s.markSeq; markMode = s.markMode;
 }
 
 Rack::Rack() { silence_.audio.assign((size_t)kBlock * 2, 0.f); }

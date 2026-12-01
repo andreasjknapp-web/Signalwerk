@@ -214,6 +214,21 @@ Verkabelung wird außerdem automatisch gesichert.
 
 Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
 
+**Sender-Wecker** (Werkzeuge; zwischen SDR und Empfänger stecken, wie den Scanner)
+- **melden:** wacht im aktuellen IQ-Band über vorgemerkte Frequenzen und meldet sich (Fenster oben rechts, Ton, blinkende Taskleiste),
+  sobald dort ein Signal erscheint – einmal je Auftauchen; erst nach einer Minute Ruhe meldet derselbe Sender wieder.
+- **einschalten:** stellt zu festen Zeiten (Weltzeit UTC, z. B. „05:10-05:25, 18:30-19:15“) SDR und Empfänger samt Betriebsart selbst um
+  und danach wieder zurück. Ein Wetterfax- oder RTTY-Decoder hinter dem Empfänger zeichnet dann auf.
+- **Vorschläge:** The Buzzer (4625 kHz), DWD-Sturmwarnungen per RTTY (alle 3 Stunden, englisch 10100,8 / deutsch 11039 kHz),
+  DWD-Wetterfax 3855 / 7880 / 13882,5 kHz zu den Zeiten der Bodenvorhersage. Knöpfe öffnen den Priyom-Sendeplan der Zahlensender,
+  das Signal Identification Wiki und den DWD-Sendeplan (Sendezeiten ändern sich – dort nachsehen).
+
+**Wetterfax-Galerie:** im Wetterfax-Modul „Galerie“ – alle gespeicherten Karten nach Zeit; **Film abspielen** zeigt dieselbe Karte
+(gleiche Sendezeit ±10 min) Tag für Tag hintereinander, so sieht man die Zugbahn der Tiefs.
+
+**RTTY automatisch:** Geschwindigkeit, Shift und Polarität werden selbst gefunden (z. B. DWD 50 Bd / 450 Hz, Amateurfunk 45,45 Bd /
+170 Hz). Eine Auswahl von Hand schaltet die Automatik aus.
+
 **Sprache sauber machen – Vorher/Nachher**
 - **Sprachentrauscher (DeepFilterNet):** KI-Rauschunterdrückung (DeepFilterNet 3). Braucht `df.dll` und `DeepFilterNet3_onnx.tar.gz`
   neben `Signalwerk.exe` (liegen im Download bei). Das Modell lädt beim Start im Hintergrund; bis dahin geht der Ton unverändert durch.
