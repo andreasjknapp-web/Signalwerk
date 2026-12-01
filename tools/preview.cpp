@@ -345,36 +345,55 @@ int main(int argc, char** argv) {
             std::string e;
             if (!sw::adsbx::db::loadGzip(gz, &e)) std::fprintf(stderr, "database: %s\n", e.c_str());
         }
-        if (tab == 5) {
+        if (tab >= 5) {
             const std::string hd = (std::filesystem::temp_directory_path() / "sw_preview_hist").string();
             std::filesystem::remove_all(hd);
             sw::adsbx::hist::setDir(hd);
             std::mt19937 g(3);
             std::uniform_real_distribution<double> u(0, 1);
             const uint32_t now = (uint32_t)std::time(nullptr);
-            for (int fl = 0; fl < 260; fl++) {   // airways through the area, approaches towards Frankfurt
-                const bool appr = fl % 3 == 0;
-                const double a0 = u(g) * 6.283, r0 = 1.6 + u(g) * 0.6;
-                double lat = 50.03 + r0 * std::cos(a0) * 0.8, lon = 8.57 + r0 * std::sin(a0) * 1.2;
-                const double tl = appr ? 50.03 + (u(g) - 0.5) * 0.05 : 50.03 - r0 * std::cos(a0 + 0.4) * 0.8, tn = appr ? 8.57 + (u(g) - 0.5) * 0.08 : 8.57 - r0 * std::sin(a0 + 0.4) * 1.2;
-                const uint32_t t0 = now - 8 * 3600 + (uint32_t)(u(g) * 8 * 3600);
-                const int alt0 = appr ? 12000 : 30000 + (int)(u(g) * 9000);
-                const uint32_t icao = 0x3C0000 + (uint32_t)fl;
-                for (int i = 0; i <= 90; i++) {
-                    const double f = i / 90.0;
-                    sw::adsbx::hist::record(t0 + i * 12, icao, lat + (tl - lat) * f, lon + (tn - lon) * f, true, appr ? (int)(alt0 * (1 - f)) : alt0, false);
+            static const char* const calls[] = {"DLH", "EWG", "RYR", "EZY", "CFG", "SWR", "AUA", "KLM", "AFR", "BAW", "THY", "UAE", "QTR", "WZZ", "BCS", "GEC", "CLH", "TUI"};
+            const int days = tab == 5 ? 1 : 9, perDay = tab == 5 ? 260 : 140;
+            // real addresses from the database when it is loaded (types, registrations); else made up ones
+            std::vector<uint32_t> known = {0x3C6586, 0x3C4DC3, 0x3C66E9, 0x3C5EF8, 0x4B1815, 0x484C51, 0x440CE1, 0x400A2B, 0x3C4B21, 0x3C4B23, 0x3C4B24, 0x3F8A12, 0x3DDC5A,
+                                           0x4CA7B6, 0x4CA2D1, 0x3C6744, 0x3C70C8, 0x3C49C2, 0x896440, 0x06A0B2, 0x4B19E1, 0x3C64F3, 0x471F87, 0x502D5E};
+            for (int day = days - 1; day >= 0; day--)
+                for (int fl = 0; fl < perDay; fl++) {   // airways through the area, approaches towards Frankfurt
+                    const bool appr = fl % 3 == 0;
+                    const double a0 = u(g) * 6.283, r0 = 1.6 + u(g) * 1.0 + (day < 3 ? 0.4 : 0.0);   // the last days a better antenna
+                    double lat = 50.03 + r0 * std::cos(a0) * 0.8, lon = 8.57 + r0 * std::sin(a0) * 1.2;
+                    const double tl = appr ? 50.03 + (u(g) - 0.5) * 0.05 : 50.03 - r0 * std::cos(a0 + 0.4) * 0.8, tn = appr ? 8.57 + (u(g) - 0.5) * 0.08 : 8.57 - r0 * std::sin(a0 + 0.4) * 1.2;
+                    const double hourW = u(g);
+                    const uint32_t t0 = now - (uint32_t)(day * 86400) - 8 * 3600 + (uint32_t)(hourW * hourW * 8 * 3600 + u(g) * 3600) - (day ? 0u : 0u);
+                    if (t0 > now) continue;
+                    const int alt0 = appr ? 12000 : 30000 + (int)(u(g) * 9000);
+                    const uint32_t icao = fl < (int)known.size() * 2 ? known[(size_t)(fl % known.size())] : 0x3C0000 + (uint32_t)(fl + day * 1000);
+                    char cs[12];
+                    std::snprintf(cs, sizeof cs, "%s%d", calls[(size_t)(fl % 18)], 100 + (fl * 37) % 900);
+                    for (int i = 0; i <= 90; i++) {
+                        const double f = i / 90.0, la = lat + (tl - lat) * f, lo = lon + (tn - lon) * f;
+                        const double dkm = std::hypot((la - 50.03) * 111.2, (lo - 8.57) * 71.5);
+                        const float lv = (float)std::min(-3.0, -8 - dkm / 9.0 + (u(g) - 0.5) * 6);
+                        const uint32_t t = t0 + (uint32_t)(i * 12);
+                        if (t > now) break;
+                        const int alt = appr ? (int)(alt0 * (1 - f)) : alt0;
+                        sw::adsbx::hist::record(t, icao, la, lo, true, alt, false, lv);
+                        sw::adsbx::hist::seen(t, icao, cs, "A3", (uint32_t)(i * 4), (float)dkm, true, alt, lv);
+                    }
                 }
-            }
-            sw::adsbx::hist::flush();
+            sw::adsbx::hist::closeAll();
         }
         sw::adsbTestSelect(ad, tab == 4 ? 0x484C51 : 0x3C6586, tab == 5 ? 7 : 8, tab);
         if (s.view == 1) for (auto& f : ad->fields()) if (f.key == "grosses_fenster") f.set("1");
-        if (std::getenv("SW_HEAT")) for (auto& f : ad->fields()) if (f.key == "verlauf_ansicht") f.set("1");   // the signal path shows it on the stage
+        if (std::getenv("SW_HEAT")) for (auto& f : ad->fields()) if (f.key == "verlauf_ansicht") f.set("1");
+        if (const char* rt = std::getenv("SW_REPTAB")) for (auto& f : ad->fields()) { if (f.key == "auswertung_reiter") f.set(rt); if (f.key == "auswertung_zeitraum") f.set("2"); }   // the signal path shows it on the stage
     }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal
 
+    const bool slow = std::getenv("SW_REPTAB") != nullptr;   // the evaluations are worked out in the background: give them time
     for (int f = 0; f < 140; f++) {   // enough frames for a waterfall
+        if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(40));
         io.MousePos = ImVec2(-1, -1);
         ImGui::NewFrame();
         ui.draw();

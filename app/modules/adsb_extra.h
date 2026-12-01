@@ -6,6 +6,7 @@
 #pragma once
 #include "imgui.h"
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -51,18 +52,33 @@ bool militaryRange(uint32_t icao);            // the address blocks tar1090 mark
 bool isMilitary(uint32_t icao, const DbInfo* info);
 
 // ---------------------------------------------------------------- the position history (one file per day, UTC)
-struct HistRec { uint32_t t; uint32_t icao; float lat, lon; int32_t alt; };   // alt: feet, kHistGround on ground, kHistNoAlt unknown
 constexpr int32_t kHistGround = -100000, kHistNoAlt = -200000;
+struct HistRec { uint32_t t; uint32_t icao; float lat, lon; int32_t alt; int16_t level10; uint16_t spare; };   // alt: feet, kHistGround / kHistNoAlt; level10: dBFS × 10
+// one visit of an aircraft (from the first to the last message heard, with no gap over 5 minutes)
+struct Visit {
+    uint32_t icao = 0, first = 0, last = 0, msgs = 0;
+    float minKm = -1, maxKm = -1;   // -1: no distance (no own position, no aircraft position)
+    int32_t maxAlt = kHistNoAlt;
+    float bestDb = -99;
+    char call[9] = {}, cat[3] = {};
+};
 namespace hist {
 void setDir(const std::string& dir);          // default: <app data>/ADS-B-Verlauf
 std::string dir();
 void setOn(bool on);
 bool on();
 // one position seen now (unix seconds); thinned to one per aircraft every 10 s (or 2 km), written in batches
-void record(uint32_t t, uint32_t icao, double lat, double lon, bool hasAlt, int altFt, bool ground);
+void record(uint32_t t, uint32_t icao, double lat, double lon, bool hasAlt, int altFt, bool ground, float levelDbfs = -99);
+// every aircraft heard now (also without a position): the visit log for the evaluations
+void seen(uint32_t t, uint32_t icao, const std::string& call, const std::string& cat, uint32_t msgs, float distKm, bool hasAlt, int altFt, float levelDbfs);
+void closeAll();                              // program end: the open visits are written too
+std::vector<Visit> loadVisits(uint32_t from, uint32_t to);   // visits touching the time, with the ones still open
+std::vector<std::pair<uint32_t, uint32_t>> firstSeenAll();  // every address ever heard with its first time (sorted by address)
 void flush();
 // the records between two times, sorted by time (reads the day files; done in the background by the caller)
 std::vector<HistRec> load(uint32_t from, uint32_t to);
+void forEach(uint32_t from, uint32_t to, const std::function<void(const HistRec&)>& f);   // the same, streamed in file order
+uint32_t earliest();                          // the first day with a file (unix seconds), 0: none
 uint64_t bytesOnDisk();
 }  // namespace hist
 

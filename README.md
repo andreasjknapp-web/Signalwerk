@@ -115,6 +115,15 @@ Aus [tar1090](https://github.com/wiedehopf/tar1090) übernommen, was mit einem S
 - **Verlauf:** jede bestätigte Position wird mitgeschrieben (je Flugzeug höchstens alle 10 s, eine Datei pro Tag im Ordner
   `ADS-B-Verlauf`, etwa 5–10 MB pro Tag, abschaltbar). Im Reiter „Verlauf“: **Wiedergabe** mit Zeitregler (10× bis 1200×) und
   **Heatmap** für die letzte Stunde bis 7 Tage.
+- **Auswertung** (heute, gestern, 7 Tage, 30 Tage, alles) aus dem Verlauf und dem Sichtungsprotokoll (je Besuch eines Flugzeugs: erstes
+  und letztes Mal, Nachrichten, kleinste/größte Entfernung, größte Höhe, bestes Signal):
+  - **Statistik:** Flugzeuge, Sichtungen, Positionen, Militär, zum ersten Mal gesehene; Rekorde (weitestes, höchstes, meiste an einem
+    Tag); Diagramme Flugzeuge je Stunde des Tages und je Tag.
+  - **Logbuch:** jedes Flugzeug mit Flagge, Kennzeichen, Typ, Betreiber, erstmals/zuletzt, Besuchen, nächster Entfernung, größter Höhe
+    und Signal – suchbar, sortierbar, als CSV.
+  - **Top-Listen:** Typen, Fluggesellschaften (am Rufzeichen erkannt), Länder mit Flagge, Betreiber; zum ersten Mal gesehen; Militär.
+  - **Antenne:** Reichweite je Richtung und Höhenband im Vergleich zum gleich langen Zeitraum davor (z. B. vor und nach einer neuen
+    Antenne, mit Flächenänderung in Prozent) und die Signalstärke über der Entfernung – zeigt, ob Verstärkung und Antenne passen.
 
 ### Messgeräte und Störungssuche für IQ (aus OnAir)
 

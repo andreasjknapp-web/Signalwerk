@@ -454,8 +454,11 @@ std::atomic<bool> enabled{true};
 struct Last { uint32_t t; float lat, lon; };
 std::unordered_map<uint32_t, Last> last;
 std::vector<HistRec> pending;
-uint32_t lastFlush = 0;
-std::string dayFile(uint32_t t) {
+std::unordered_map<uint32_t, Visit> open;
+std::vector<Visit> closed;
+uint32_t lastFlush = 0, lastSweep = 0;
+int64_t since(uint32_t a, uint32_t b) { return (int64_t)a - (int64_t)b; }   // seconds from b to a (negative when a is earlier)
+std::string dayFile(uint32_t t, const char* ext) {
     const std::time_t tt = (std::time_t)t;
     std::tm g{};
 #ifdef _WIN32
@@ -463,24 +466,30 @@ std::string dayFile(uint32_t t) {
 #else
     gmtime_r(&tt, &g);
 #endif
-    char b[32];
-    std::strftime(b, sizeof b, "%Y-%m-%d.bin", &g);
-    return (fs::path(dir()) / b).string();
+    char b[40];
+    std::strftime(b, sizeof b, "%Y-%m-%d", &g);
+    return (fs::path(dir()) / (std::string(b) + ext)).string();
 }
-void writePending() {   // mu held
-    if (pending.empty()) return;
+template <class R>
+void writeDays(std::vector<R>& v, uint32_t R::*tm, const char* ext) {   // mu held
+    if (v.empty()) return;
     std::error_code ec;
     fs::create_directories(fs::path(dir()), ec);
     size_t i = 0;
-    while (i < pending.size()) {   // a batch can cross midnight
-        const std::string f = dayFile(pending[i].t);
+    while (i < v.size()) {   // a batch can cross midnight
+        const std::string f = dayFile(v[i].*tm, ext);
         size_t j = i;
-        while (j < pending.size() && dayFile(pending[j].t) == f) j++;
+        while (j < v.size() && dayFile(v[j].*tm, ext) == f) j++;
         std::ofstream out(fs::path(f), std::ios::binary | std::ios::app);
-        out.write((const char*)(pending.data() + i), (std::streamsize)((j - i) * sizeof(HistRec)));
+        out.write((const char*)(v.data() + i), (std::streamsize)((j - i) * sizeof(R)));
         i = j;
     }
-    pending.clear();
+    v.clear();
+}
+void writePending() { writeDays(pending, &HistRec::t, ".pos"); writeDays(closed, &Visit::first, ".vis"); }
+void sweep(uint32_t t) {   // visits not heard for 5 minutes are over
+    for (auto i = open.begin(); i != open.end();)
+        if (since(t, i->second.last) > 300) { closed.push_back(i->second); i = open.erase(i); } else ++i;
 }
 }  // namespace
 void setDir(const std::string& d) { std::lock_guard<std::mutex> lk(mu); dirOverride = d; }
@@ -488,27 +497,59 @@ std::string dir() { return dirOverride.empty() ? (fs::path(sw::appDataDir()) / "
 void setOn(bool on) { enabled.store(on); }
 bool on() { return enabled.load(); }
 
-void record(uint32_t t, uint32_t icao, double lat, double lon, bool hasAlt, int altFt, bool ground) {
+void record(uint32_t t, uint32_t icao, double lat, double lon, bool hasAlt, int altFt, bool ground, float levelDbfs) {
     if (!enabled.load()) return;
     std::lock_guard<std::mutex> lk(mu);
     auto it = last.find(icao);
     if (it != last.end()) {
         const double dy = (lat - it->second.lat) * 111.0, dx = (lon - it->second.lon) * 111.0 * std::cos(lat * 3.14159265 / 180.0);
-        if (t - it->second.t < 10 && dx * dx + dy * dy < 4.0) return;
+        if (std::llabs(since(t, it->second.t)) < 10 && dx * dx + dy * dy < 4.0) return;
         if (t == it->second.t) return;
     }
     last[icao] = {t, (float)lat, (float)lon};
-    pending.push_back({t, icao, (float)lat, (float)lon, ground ? kHistGround : hasAlt ? altFt : kHistNoAlt});
-    if (t - lastFlush >= 15 || pending.size() > 2000) { writePending(); lastFlush = t; }
-    if (last.size() > 4000) for (auto i = last.begin(); i != last.end();) i = t - i->second.t > 600 ? last.erase(i) : std::next(i);
+    HistRec r{t, icao, (float)lat, (float)lon, ground ? kHistGround : hasAlt ? altFt : kHistNoAlt, (int16_t)std::clamp((int)std::lround(levelDbfs * 10), -32000, 32000), 0};
+    pending.push_back(r);
+    if (since(t, lastFlush) >= 15 || pending.size() > 2000) { writePending(); lastFlush = t; }
+    if (last.size() > 4000) for (auto i = last.begin(); i != last.end();) i = since(t, i->second.t) > 600 ? last.erase(i) : std::next(i);
 }
+
+void seen(uint32_t t, uint32_t icao, const std::string& call, const std::string& cat, uint32_t msgs, float distKm, bool hasAlt, int altFt, float levelDbfs) {
+    if (!enabled.load()) return;
+    std::lock_guard<std::mutex> lk(mu);
+    auto it = open.find(icao);
+    if (it != open.end() && std::llabs(since(t, it->second.last)) > 300) { closed.push_back(it->second); open.erase(it); it = open.end(); }
+    if (it == open.end()) {
+        Visit v;
+        v.icao = icao; v.first = t; v.last = t;
+        it = open.emplace(icao, v).first;
+    }
+    Visit& v = it->second;
+    v.first = std::min(v.first, t);
+    v.last = std::max(v.last, t);
+    v.msgs = std::max(v.msgs, msgs);
+    if (!call.empty()) std::snprintf(v.call, sizeof v.call, "%s", call.c_str());
+    if (!cat.empty()) std::snprintf(v.cat, sizeof v.cat, "%s", cat.c_str());
+    if (distKm >= 0) { v.minKm = v.minKm < 0 ? distKm : std::min(v.minKm, distKm); v.maxKm = std::max(v.maxKm, distKm); }
+    if (hasAlt) v.maxAlt = std::max(v.maxAlt, (int32_t)altFt);
+    v.bestDb = std::max(v.bestDb, levelDbfs);
+    if (since(t, lastSweep) >= 30) { sweep(t); lastSweep = t; }
+    if (since(t, lastFlush) >= 15 && closed.size() > 50) { writePending(); lastFlush = t; }
+    else if (closed.size() > 500) writePending();
+}
+
 void flush() { std::lock_guard<std::mutex> lk(mu); writePending(); }
+void closeAll() {
+    std::lock_guard<std::mutex> lk(mu);
+    for (auto& [k, v] : open) closed.push_back(v);
+    open.clear();
+    writePending();
+}
 
 std::vector<HistRec> load(uint32_t from, uint32_t to) {
     flush();
     std::vector<HistRec> v;
     for (uint64_t day = from - from % 86400; day <= to; day += 86400) {
-        std::ifstream in(fs::path(dayFile((uint32_t)day)), std::ios::binary);
+        std::ifstream in(fs::path(dayFile((uint32_t)day, ".pos")), std::ios::binary);
         if (!in) continue;
         HistRec r;
         while (in.read((char*)&r, sizeof r))
@@ -517,6 +558,75 @@ std::vector<HistRec> load(uint32_t from, uint32_t to) {
     std::stable_sort(v.begin(), v.end(), [](const HistRec& a, const HistRec& b) { return a.t < b.t; });
     return v;
 }
+
+void forEach(uint32_t from, uint32_t to, const std::function<void(const HistRec&)>& f) {
+    flush();
+    std::vector<HistRec> buf(4096);
+    for (uint64_t day = from - from % 86400; day <= to; day += 86400) {
+        std::ifstream in(fs::path(dayFile((uint32_t)day, ".pos")), std::ios::binary);
+        while (in) {
+            in.read((char*)buf.data(), (std::streamsize)(buf.size() * sizeof(HistRec)));
+            const size_t n = (size_t)in.gcount() / sizeof(HistRec);
+            for (size_t i = 0; i < n; i++) if (buf[i].t >= from && buf[i].t <= to) f(buf[i]);
+        }
+    }
+}
+uint32_t earliest() {
+    uint32_t e = 0;
+    std::error_code ec;
+    for (auto& d : fs::directory_iterator(fs::path(dir()), ec)) {
+        const std::string n = d.path().stem().string();   // YYYY-MM-DD
+        std::tm g{};
+        if (std::sscanf(n.c_str(), "%d-%d-%d", &g.tm_year, &g.tm_mon, &g.tm_mday) != 3) continue;
+        g.tm_year -= 1900; g.tm_mon -= 1;
+#ifdef _WIN32
+        const uint32_t t = (uint32_t)_mkgmtime(&g);
+#else
+        const uint32_t t = (uint32_t)timegm(&g);
+#endif
+        if (!e || t < e) e = t;
+    }
+    return e;
+}
+
+std::vector<Visit> loadVisits(uint32_t from, uint32_t to) {
+    flush();
+    std::vector<Visit> v;
+    const uint32_t start = from > 86400 ? from - 86400 : 0;   // a visit is filed under the day it began
+    for (uint64_t day = start - start % 86400; day <= to; day += 86400) {
+        std::ifstream in(fs::path(dayFile((uint32_t)day, ".vis")), std::ios::binary);
+        if (!in) continue;
+        Visit r;
+        while (in.read((char*)&r, sizeof r))
+            if (r.last >= from && r.first <= to) v.push_back(r);
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto& [k, r] : open) if (r.last >= from && r.first <= to) v.push_back(r);
+    }
+    std::sort(v.begin(), v.end(), [](const Visit& a, const Visit& b) { return a.first < b.first; });
+    return v;
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> firstSeenAll() {
+    flush();
+    std::unordered_map<uint32_t, uint32_t> m;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(fs::path(dir()), ec)) {
+        if (e.path().extension() != ".vis") continue;
+        std::ifstream in(e.path(), std::ios::binary);
+        Visit r;
+        while (in.read((char*)&r, sizeof r)) { auto it = m.find(r.icao); if (it == m.end() || r.first < it->second) m[r.icao] = r.first; }
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto& [k, r] : open) { auto it = m.find(k); if (it == m.end() || r.first < it->second) m[k] = r.first; }
+    }
+    std::vector<std::pair<uint32_t, uint32_t>> v(m.begin(), m.end());
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
 uint64_t bytesOnDisk() {
     uint64_t n = 0;
     std::error_code ec;

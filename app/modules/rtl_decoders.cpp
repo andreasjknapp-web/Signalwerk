@@ -19,6 +19,7 @@
 #include "dect2/pager/pager_rx.h"
 #include "dect2/pager/pager_tel.h"
 #include "adsb_extra.h"
+#include "adsb_stats.h"
 #include "ui/map_view.h"
 #include "ui/widgets.h"
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <ctime>
 #include <thread>
@@ -339,7 +341,8 @@ public:
     ~AdsbModule() override {
         stopWorker();
         if (histThread_.joinable()) histThread_.join();
-        adsbx::hist::flush();
+        if (repThread_.joinable()) repThread_.join();
+        adsbx::hist::closeAll();
     }
     const char* typeId() const override { return "adsb"; }
     const char* fileTag() const override { return "ADS-B"; }
@@ -360,8 +363,11 @@ public:
         t.frames.clear();
         // the history on disk (Verlauf): fresh, confirmed positions only
         const uint32_t now = (uint32_t)std::time(nullptr);
-        for (const auto& a : t.aircraft)
-            if (a.hasPos && a.posAgeSec < 3 && a.posKind >= 2 && (a.trust < 0 || a.trust >= 50)) adsbx::hist::record(now, a.icao, a.lat, a.lon, a.hasAlt, a.altFt, a.ground);
+        for (const auto& a : t.aircraft) {
+            if (a.trust >= 0 && a.trust < 50) continue;   // ghosts and fakes stay out of the history
+            if (a.hasPos && a.posAgeSec < 3 && a.posKind >= 2) adsbx::hist::record(now, a.icao, a.lat, a.lon, a.hasAlt, a.altFt, a.ground, a.levelDbfs);
+            if (a.ageSec < 3) adsbx::hist::seen(now, a.icao, a.callsign, a.category, a.messages, a.hasRange ? (float)(a.distNm * 1.852) : -1.f, a.hasAlt && !a.ground, a.altFt, a.levelDbfs);
+        }
         std::lock_guard<std::mutex> lk(mu_);
         tel_ = std::move(t);
     }
@@ -379,7 +385,7 @@ public:
         if (!tuned_.load()) warnLine("Der Stick muss auf 1090 MHz stehen.");
         if (!fast_.load()) warnLine("ADS-B braucht mindestens 2 MS/s Abtastrate (am Stick 2,4 MS/s einstellen).");
         filterBar();
-        const dect2::AdsbAircraft* sel = selected();
+        const dect2::AdsbAircraft* sel = wideTab_ ? nullptr : selected();   // history and evaluations take the whole width
         const float avail = ImGui::GetContentRegionAvail().x;
         const bool side = avail > 760 * dpi;                 // big window: the details beside, else under
         const float detW = side ? 330 * dpi : 0;
@@ -392,7 +398,9 @@ public:
             if (ImGui::BeginTabItem("Karte", nullptr, tabReq_ == 1 ? ImGuiTabItemFlags_SetSelected : 0)) { mapTab(ih); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("Wetter", nullptr, tabReq_ == 2 ? ImGuiTabItemFlags_SetSelected : 0)) { weatherTab(ih); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("Reichweite", nullptr, tabReq_ == 3 ? ImGuiTabItemFlags_SetSelected : 0)) { rangeTab(ih); ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Verlauf", nullptr, tabReq_ == 5 ? ImGuiTabItemFlags_SetSelected : 0)) { historyTab(ih); ImGui::EndTabItem(); }
+            wideTab_ = false;
+            if (ImGui::BeginTabItem("Verlauf", nullptr, tabReq_ == 5 ? ImGuiTabItemFlags_SetSelected : 0)) { wideTab_ = true; historyTab(ih); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("Auswertung", nullptr, tabReq_ == 6 ? ImGuiTabItemFlags_SetSelected : 0)) { wideTab_ = true; reportTab(ih); ImGui::EndTabItem(); }
             int warnN = 0;
             for (const auto& a : tel_.aircraft) if (a.emergency || (a.hasSquawk && squawkDe(a.squawk)) || a.hasRa || (a.trust >= 0 && a.trust < 80)) warnN++;
             char tn[48]; std::snprintf(tn, sizeof tn, warnN ? "Warnungen (%d)###warn" : "Warnungen###warn", warnN);
@@ -855,6 +863,375 @@ public:
         (void)h;
     }
 
+    // ---------------------------------------------------------------- evaluations (paket 9c)
+    static std::string when(uint32_t t, bool date = true) {
+        if (!t) return "–";
+        const std::time_t tt = (std::time_t)t;
+        char b[32];
+        std::strftime(b, sizeof b, date ? "%d.%m. %H:%M" : "%H:%M", std::localtime(&tt));
+        return b;
+    }
+    void startReport() {
+        if (repBusy_.exchange(true)) return;
+        if (repThread_.joinable()) repThread_.join();
+        const uint32_t now = (uint32_t)std::time(nullptr);
+        std::time_t tt = now;
+        std::tm l = *std::localtime(&tt);
+        l.tm_hour = l.tm_min = l.tm_sec = 0; l.tm_isdst = -1;
+        const uint32_t midnight = (uint32_t)std::mktime(&l);
+        uint32_t from = midnight, to = now;
+        switch (repRange_) {
+        case 1: from = midnight - 86400; to = midnight - 1; break;
+        case 2: from = now - 7 * 86400; break;
+        case 3: from = now - 30 * 86400; break;
+        case 4: from = std::max<uint32_t>(1, adsbx::hist::earliest()); break;
+        default: break;
+        }
+        const uint32_t len = to - from;
+        adsbx::ReportInput in;
+        in.from = from; in.to = to;
+        in.haveRef = refOn_; in.refLat = lat_; in.refLon = lon_;   // view() holds mu_ already
+        const bool before = repRange_ != 4 && from > len;
+        repThread_ = std::thread([this, in, before, from, len]() mutable {
+            in.visits = adsbx::hist::loadVisits(in.from, in.to);
+            in.firstSeen = adsbx::hist::firstSeenAll();
+            in.lookup = [](uint32_t icao, adsbx::DbInfo& d) { return adsbx::db::lookup(icao, d); };
+            in.country = [](uint32_t icao, std::string& iso, std::string& name) { const auto c = dect2::adsbCountry(icao); iso = c.iso ? c.iso : ""; name = countryDe(c.iso, c.name); };
+            const uint32_t f = in.from, t = in.to;
+            in.eachRec = [f, t](const std::function<void(const adsbx::HistRec&)>& cb) { adsbx::hist::forEach(f, t, cb); };
+            if (before) in.eachRecBefore = [from, len](const std::function<void(const adsbx::HistRec&)>& cb) { adsbx::hist::forEach(from - len, from - 1, cb); };
+            auto r = std::make_shared<adsbx::Report>(adsbx::makeReport(in));
+            std::lock_guard<std::mutex> lk(histMu_);
+            report_ = r;
+            repBusy_.store(false);
+        });
+    }
+    // a bar chart: values with labels under every n-th bar; the value of the bar under the pointer as tooltip
+    static void bars(const char* id, const std::vector<float>& v, const std::vector<std::string>& labels, int labelEvery, ImVec2 size, ImU32 c, const char* unit) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton(id, size);
+        const bool hov = ImGui::IsItemHovered();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float lh = ImGui::GetTextLineHeight(), h = size.y - lh - 4;
+        float mx = 1;
+        for (float x : v) mx = std::max(mx, x);
+        dl->AddLine(ImVec2(p.x, p.y + h), ImVec2(p.x + size.x, p.y + h), col::border);
+        const float bw = size.x / std::max<size_t>(1, v.size());
+        for (size_t i = 0; i < v.size(); i++) {
+            const float x0 = p.x + i * bw + bw * 0.15f, x1 = p.x + (i + 1) * bw - bw * 0.15f, y0 = p.y + h - h * v[i] / mx;
+            const bool on = hov && ImGui::GetIO().MousePos.x >= p.x + i * bw && ImGui::GetIO().MousePos.x < p.x + (i + 1) * bw;
+            dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, p.y + h), on ? col::text : c, 2);
+            if (labelEvery > 0 && i % (size_t)labelEvery == 0 && i < labels.size()) dl->AddText(ImVec2(x0, p.y + h + 2), col::faint, labels[i].c_str());
+            if (on) ImGui::SetTooltip("%s: %.1f %s", i < labels.size() ? labels[i].c_str() : "", v[i], unit);
+        }
+        char t[32]; std::snprintf(t, sizeof t, "%.0f", mx);
+        dl->AddText(ImVec2(p.x + 2, p.y), col::faint, t);
+    }
+    void reportTab(float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        static const char* const ranges[] = {"heute", "gestern", "letzte 7 Tage", "letzte 30 Tage", "alles"};
+        ImGui::SetNextItemWidth(150 * dpi);
+        bool again = ImGui::Combo("##rep", &repRange_, ranges, 5);
+        ImGui::SameLine();
+        again |= ImGui::SmallButton("neu berechnen");
+        std::shared_ptr<adsbx::Report> r;
+        { std::lock_guard<std::mutex> lk(histMu_); r = report_; }
+        if (again || (!r && !repBusy_.load())) startReport();
+        ImGui::SameLine();
+        if (repBusy_.load()) ImGui::TextColored(col::v(col::dim), "rechnet …");
+        else if (r) ImGui::TextColored(col::v(col::dim), "%s – %s", when(r->from).c_str(), when(r->to).c_str());
+        if (!adsbx::hist::on()) hint("Der Verlauf wird nicht aufgezeichnet (Einstellungen unten) – ohne ihn gibt es nichts auszuwerten.");
+        if (!r) return;
+        if (!ImGui::BeginTabBar("##reptabs")) return;
+        const float ih = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing();
+        auto tab = [&](int i, const char* name) {
+            const bool open = ImGui::BeginTabItem(name, nullptr, repTabReq_ == i ? ImGuiTabItemFlags_SetSelected : 0);
+            if (open && repTab_ != i) { repTab_ = i; dirty_ = true; }
+            return open;
+        };
+        if (tab(0, "Statistik")) { statsView(*r, ih); ImGui::EndTabItem(); }
+        if (tab(1, "Logbuch")) { logView(*r, ih); ImGui::EndTabItem(); }
+        if (tab(2, "Top-Listen")) { topView(*r, ih); ImGui::EndTabItem(); }
+        if (tab(3, "Antenne")) { antennaView(*r, ih); ImGui::EndTabItem(); }
+        repTabReq_ = -1;
+        ImGui::EndTabBar();
+        (void)h;
+    }
+    void statsView(const adsbx::Report& r, float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        ImGui::BeginChild("##stats", ImVec2(-1, h));
+        // the numbers
+        const struct { const char* k; std::string v; } kpi[] = {{"Flugzeuge", std::to_string(r.aircraft)}, {"Sichtungen", std::to_string(r.visits)},
+                                                                {"Positionen", std::to_string(r.positions)}, {"Militär", std::to_string(r.military)},
+                                                                {"zum ersten Mal", std::to_string(r.newCount)}};
+        const float cw = (ImGui::GetContentRegionAvail().x - 4 * 10 * dpi) / 5;
+        for (int i = 0; i < 5; i++) {
+            if (i) ImGui::SameLine(0, 10 * dpi);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(cw, 58 * dpi));
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + cw, p.y + 58 * dpi), col::cardHi, 8 * dpi);
+            dl->AddText(ImVec2(p.x + 12 * dpi, p.y + 8 * dpi), col::dim, kpi[i].k);
+            ImGui::PushFont(fonts().mono, ImGui::GetStyle().FontSizeBase * 1.4f);
+            dl->AddText(ImVec2(p.x + 12 * dpi, p.y + 26 * dpi), col::text, kpi[i].v.c_str());
+            ImGui::PopFont();
+        }
+        ImGui::Spacing();
+        // records
+        ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted("Rekorde"); ImGui::PopFont();
+        if (r.farKm > 0) ImGui::Text("weitestes Flugzeug:  %.0f km  ·  %s  ·  %s", r.farKm, r.farWho.c_str(), when(r.farT).c_str());
+        else hint("weitestes Flugzeug: braucht den eigenen Standort (Einstellungen).");
+        if (r.highFt > adsbx::kHistGround) ImGui::Text("höchstes:  %d ft = %d m  ·  %s  ·  %s", r.highFt, (int)std::lround(r.highFt * 0.3048), r.highWho.c_str(), when(r.highT).c_str());
+        if (r.busiestDayN > 0 && r.perDay.size() > 1) ImGui::Text("meiste an einem Tag:  %d Flugzeuge am %s", r.busiestDayN, when(r.busiestDay).substr(0, 6).c_str());
+        ImGui::Spacing();
+        // per hour of the day
+        ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted(r.perDay.size() > 1 ? "Flugzeuge je Stunde (Mittel über die Tage)" : "Flugzeuge je Stunde"); ImGui::PopFont();
+        std::vector<float> hv(r.perHour.begin(), r.perHour.end());
+        std::vector<std::string> hl;
+        for (int i = 0; i < 24; i++) hl.push_back(std::to_string(i));
+        bars("##ph", hv, hl, 3, ImVec2(ImGui::GetContentRegionAvail().x, 130 * dpi), col::sigIq, "Flugzeuge");
+        if (r.perDay.size() > 1) {
+            ImGui::Spacing();
+            ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted("Flugzeuge je Tag"); ImGui::PopFont();
+            std::vector<float> dv;
+            std::vector<std::string> dlab;
+            for (auto& [d, n] : r.perDay) { dv.push_back((float)n); dlab.push_back(when(d).substr(0, 6)); }
+            bars("##pd", dv, dlab, std::max(1, (int)dv.size() / 8), ImVec2(ImGui::GetContentRegionAvail().x, 130 * dpi), col::sigAudio, "Flugzeuge");
+        }
+        ImGui::EndChild();
+    }
+    void logView(const adsbx::Report& r, float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        ImGui::SetNextItemWidth(220 * dpi);
+        ImGui::InputTextWithHint("##logq", "Suche: Rufzeichen, Kennzeichen, Typ, Betreiber", logSearch_, sizeof logSearch_);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("als CSV speichern")) {
+            std::string s = "Adresse;Rufzeichen;Kennzeichen;Typ;Typname;Betreiber;Land;Militaer;erstmals;zuletzt;Besuche;naechste_km;hoechste_ft;Signal_dBFS\n";
+            for (const auto& L : r.log) {
+                char b[512];
+                std::snprintf(b, sizeof b, "%06X;%s;%s;%s;%s;%s;%s;%s;%s;%s;%d;%s;%s;%.1f\n", L.icao & 0xFFFFFF, csvQ(L.call).c_str(), csvQ(L.reg).c_str(), csvQ(L.type).c_str(),
+                              csvQ(L.desc).c_str(), csvQ(L.owner).c_str(), csvQ(L.country).c_str(), L.mil ? "ja" : "", when(L.first).c_str(), when(L.last).c_str(), L.visits,
+                              L.minKm >= 0 ? std::to_string((int)std::lround(L.minKm)).c_str() : "", L.maxAlt > adsbx::kHistGround ? std::to_string(L.maxAlt).c_str() : "", L.bestDb);
+                s += b;
+            }
+            std::lock_guard<std::mutex> lb(baseMu_);
+            saved_ = saveDecoderText(s, "ADS-B_Logbuch", "csv");
+        }
+        std::string q = logSearch_;
+        for (char& c : q) c = (char)std::toupper((unsigned char)c);
+        const ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable |
+                                   ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Sortable;
+        if (!ImGui::BeginTable("##log", 12, fl, ImVec2(-1, h - ImGui::GetFrameHeightWithSpacing()))) return;
+        for (const char* c : {"Land", "Adresse", "Rufzeichen", "Kennzeichen", "Typ", "Betreiber", "erstmals", "zuletzt", "Besuche", "nächste", "höchste", "Signal"})
+            ImGui::TableSetupColumn(c, std::string(c) == "Land" ? ImGuiTableColumnFlags_NoSort : 0);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+        std::vector<const adsbx::LogRow*> rows;
+        for (const auto& L : r.log) {
+            if (!q.empty()) {
+                char hx[8]; std::snprintf(hx, sizeof hx, "%06X", L.icao & 0xFFFFFF);
+                std::string hay = std::string(hx) + "|" + L.call + "|" + L.reg + "|" + L.type + "|" + L.desc + "|" + L.owner + "|" + L.country;
+                for (char& c : hay) c = (char)std::toupper((unsigned char)c);
+                if (hay.find(q) == std::string::npos) continue;
+            }
+            rows.push_back(&L);
+        }
+        if (ImGuiTableSortSpecs* ss = ImGui::TableGetSortSpecs(); ss && ss->SpecsCount > 0) {
+            const int c = ss->Specs[0].ColumnIndex;
+            const bool desc = ss->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+            std::stable_sort(rows.begin(), rows.end(), [&](auto* a, auto* b) {
+                auto cmp = [&](auto x, auto y) { return desc ? x > y : x < y; };
+                switch (c) {
+                case 1: return cmp(a->icao & 0xFFFFFF, b->icao & 0xFFFFFF);
+                case 2: return cmp(a->call, b->call);
+                case 3: return cmp(a->reg, b->reg);
+                case 4: return cmp(a->type, b->type);
+                case 5: return cmp(a->owner, b->owner);
+                case 6: return cmp(a->first, b->first);
+                case 7: return cmp(a->last, b->last);
+                case 8: return cmp(a->visits, b->visits);
+                case 9: return cmp(a->minKm < 0 ? 1e9f : a->minKm, b->minKm < 0 ? 1e9f : b->minKm);
+                case 10: return cmp(a->maxAlt, b->maxAlt);
+                case 11: return cmp(a->bestDb, b->bestDb);
+                default: return false;
+                }
+            });
+        }
+        ImGuiListClipper clip;
+        clip.Begin((int)rows.size());
+        const float fh = ImGui::GetTextLineHeight() * 0.78f;
+        while (clip.Step())
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
+                const auto& L = *rows[(size_t)i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); adsbx::flagItem(L.iso.c_str(), L.country, fh);
+                ImGui::TableNextColumn(); ImGui::TextColored(col::v(L.mil ? col::rgb(240, 150, 130) : col::text), "%06X%s", L.icao & 0xFFFFFF, L.mil ? "  MIL" : "");
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(L.call.empty() ? "–" : L.call.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(L.reg.empty() ? "–" : L.reg.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(L.type.empty() ? "–" : L.type.c_str());
+                if (!L.desc.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.desc.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(L.owner.empty() ? "–" : L.owner.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(when(L.first).c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(when(L.last).c_str());
+                ImGui::TableNextColumn(); ImGui::Text("%d", L.visits);
+                ImGui::TableNextColumn(); if (L.minKm >= 0) ImGui::Text("%.0f km", L.minKm); else ImGui::TextUnformatted("–");
+                ImGui::TableNextColumn();
+                if (L.maxAlt > adsbx::kHistGround) ImGui::TextColored(col::v(altColour(true, L.maxAlt, false)), "%d m", (int)std::lround(L.maxAlt * 0.3048)); else ImGui::TextUnformatted("–");
+                ImGui::TableNextColumn(); if (L.bestDb > -98) ImGui::Text("%.0f dBFS", L.bestDb); else ImGui::TextUnformatted("–");
+            }
+        ImGui::EndTable();
+    }
+    void topView(const adsbx::Report& r, float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        ImGui::BeginChild("##tops", ImVec2(-1, h));
+        const float colW = (ImGui::GetContentRegionAvail().x - 16 * dpi) / 2;
+        auto list = [&](const char* title, const std::vector<adsbx::TopEntry>& v, bool flags, const char* empty) {
+            ImGui::BeginGroup();
+            ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted(title); ImGui::PopFont();
+            if (v.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, col::faint); ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + colW); ImGui::TextWrapped("%s", empty); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); }
+            const int mx = v.empty() ? 1 : v.front().n;
+            for (size_t i = 0; i < std::min<size_t>(v.size(), 12); i++) {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float lh = ImGui::GetTextLineHeightWithSpacing();
+                ImGui::Dummy(ImVec2(colW, lh));
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(ImVec2(p.x, p.y + 2), ImVec2(p.x + colW * 0.98f * v[i].n / mx, p.y + lh - 2), col::rgb(140, 126, 255, 45), 3);
+                float x = p.x + 6 * dpi;
+                if (flags && adsbx::drawFlag(dl, ImVec2(x, p.y + lh * 0.22f), lh * 0.56f, v[i].iso.c_str())) x += lh * 0.56f * 4 / 3 + 6 * dpi;
+                dl->AddText(ImVec2(x, p.y + 2), col::text, v[i].label.c_str());
+                char n[16]; std::snprintf(n, sizeof n, "%d", v[i].n);
+                dl->AddText(ImVec2(p.x + colW - ImGui::CalcTextSize(n).x - 6 * dpi, p.y + 2), col::dim, n);
+            }
+            ImGui::EndGroup();
+        };
+        list("Typen", r.types, false, "Braucht die Flugzeug-Datenbank (Einstellungen).");
+        ImGui::SameLine(0, 16 * dpi);
+        list("Fluggesellschaften (nach Rufzeichen)", r.airlines, false, "–");
+        ImGui::Spacing();
+        list("Länder", r.countries, true, "–");
+        ImGui::SameLine(0, 16 * dpi);
+        list("Betreiber (Datenbank)", r.owners, false, "Braucht die Flugzeug-Datenbank (Einstellungen).");
+        ImGui::Spacing();
+        auto rows = [&](const char* title, const std::vector<adsbx::LogRow>& v, const char* empty) {
+            ImGui::BeginGroup();
+            ImGui::PushFont(fonts().bold, 0.f); ImGui::Text("%s (%zu)", title, v.size()); ImGui::PopFont();
+            if (v.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, col::faint); ImGui::TextUnformatted(empty); ImGui::PopStyleColor(); }
+            const float fh = ImGui::GetTextLineHeight() * 0.78f;
+            for (size_t i = 0; i < std::min<size_t>(v.size(), 15); i++) {
+                const auto& L = v[i];
+                adsbx::flagItem(L.iso.c_str(), L.country, fh);
+                ImGui::SameLine();
+                char hx[8]; std::snprintf(hx, sizeof hx, "%06X", L.icao & 0xFFFFFF);
+                ImGui::Text("%-9s %-8s %-5s %s", L.call.empty() ? hx : L.call.c_str(), L.reg.c_str(), L.type.c_str(), when(L.first).c_str());
+                if (ImGui::IsItemHovered() && (!L.desc.empty() || !L.owner.empty())) ImGui::SetTooltip("%s\n%s", L.desc.c_str(), L.owner.c_str());
+            }
+            ImGui::EndGroup();
+        };
+        ImGui::BeginGroup(); ImGui::PushItemWidth(colW);
+        rows("Zum ersten Mal gesehen", r.newRows, "keines in diesem Zeitraum");
+        ImGui::PopItemWidth(); ImGui::EndGroup();
+        ImGui::SameLine(colW + 16 * dpi);
+        rows("Militär", r.militaryRows, "keines in diesem Zeitraum");
+        ImGui::EndChild();
+    }
+    void antennaView(const adsbx::Report& r, float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        if (!r.haveRef) { hint("Der Antennen-Check braucht den eigenen Standort (Einstellungen unten): dann zählt jede Position nach Richtung, Höhe und Entfernung."); return; }
+        static const char* const bandNames[] = {"alle Höhen", "unter 3000 m", "3000–6000 m", "6000–9000 m", "9000–12000 m", "über 12000 m"};
+        ImGui::SetNextItemWidth(160 * dpi);
+        ImGui::Combo("##band", &repBand_, bandNames, 6);
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
+        ImGui::TextUnformatted(r.posBefore ? "weiß: dieser Zeitraum  ·  grau gestrichelt: der Zeitraum davor (gleich lang)" : "weiß: dieser Zeitraum (davor keine Daten zum Vergleich)");
+        ImGui::PopStyleColor();
+        const float* now = repBand_ == 0 ? r.sector[0] : r.band[0][repBand_ - 1];
+        const float* bef = repBand_ == 0 ? r.sector[1] : r.band[1][repBand_ - 1];
+        // the mean range and the area against before
+        double sNow = 0, sBef = 0, aNow = 0, aBef = 0;
+        int nNow = 0, nBef = 0;
+        for (int i = 0; i < adsbx::kSectors; i++) {
+            if (now[i] > 0) { sNow += now[i]; nNow++; aNow += now[i] * now[i]; }
+            if (bef[i] > 0) { sBef += bef[i]; nBef++; aBef += bef[i] * bef[i]; }
+        }
+        if (nNow) {
+            ImGui::Text("Reichweite im Mittel %.0f km über %d von 36 Richtungen", sNow / nNow, nNow);
+            if (nBef && aBef > 0) {
+                ImGui::SameLine();
+                const double pct = (aNow / aBef - 1) * 100;
+                ImGui::TextColored(col::v(pct >= 0 ? col::good : col::bad), "  ·  vorher %.0f km, Fläche %+.0f %%", sBef / nBef, pct);
+            }
+        } else hint("Noch keine Positionen in diesem Zeitraum.");
+        const float avail = ImGui::GetContentRegionAvail().x, ph = h - ImGui::GetFrameHeightWithSpacing() * 2;
+        const float plot = std::min(ph, avail * 0.48f);
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(plot, plot));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 c(p0.x + plot * 0.5f, p0.y + plot * 0.5f);
+        const float R = plot * 0.5f - 16 * dpi;
+        float maxKm = 50;
+        for (int i = 0; i < adsbx::kSectors; i++) maxKm = std::max({maxKm, now[i], bef[i]});
+        const float step = maxKm > 300 ? 100.f : maxKm > 120 ? 50.f : 25.f, outer = std::ceil(maxKm / step) * step;
+        dl->AddCircleFilled(c, R, col::rgb(22, 23, 27));
+        char b[32];
+        for (float km = step; km <= outer + 1; km += step) {
+            dl->AddCircle(c, R * km / outer, col::rgb(55, 58, 66), 96, 1.f);
+            std::snprintf(b, sizeof b, "%.0f km", km);
+            dl->AddText(ImVec2(c.x + 4, c.y + R * km / outer - ImGui::GetTextLineHeight()), col::faint, b);
+        }
+        const char* nesw[4] = {"N", "O", "S", "W"};
+        for (int i = 0; i < 4; i++) { const float a = i * 1.5707963f; const ImVec2 ts = ImGui::CalcTextSize(nesw[i]); dl->AddText(ImVec2(c.x + std::sin(a) * (R + 9 * dpi) - ts.x / 2, c.y - std::cos(a) * (R + 9 * dpi) - ts.y / 2), col::dim, nesw[i]); }
+        auto shape = [&](const float* v, ImU32 cl, bool dashed, bool fill) {
+            ImVec2 pts[adsbx::kSectors + 1];
+            for (int i = 0; i < adsbx::kSectors; i++) {
+                const float a = (i + 0.5f) * 10.f * 3.14159265f / 180.f, rr = R * std::min(1.f, v[i] / outer);
+                pts[i] = ImVec2(c.x + std::sin(a) * rr, c.y - std::cos(a) * rr);
+            }
+            pts[adsbx::kSectors] = pts[0];
+            if (fill) for (int i = 0; i < adsbx::kSectors; i++) dl->AddTriangleFilled(c, pts[i], pts[i + 1], col::rgb(140, 126, 255, 40));
+            if (!dashed) dl->AddPolyline(pts, adsbx::kSectors + 1, cl, 0, 2.f * dpi);
+            else for (int i = 0; i < adsbx::kSectors; i++) {
+                const ImVec2 a = pts[i], m(a.x + (pts[i + 1].x - a.x) * 0.55f, a.y + (pts[i + 1].y - a.y) * 0.55f);
+                dl->AddLine(a, m, cl, 1.5f * dpi);
+            }
+        };
+        if (r.posBefore) shape(bef, col::rgb(150, 154, 162), true, false);
+        shape(now, col::rgb(255, 255, 255), false, true);
+        dl->AddCircleFilled(c, 3 * dpi, col::accent);
+        // signal over distance
+        ImGui::SameLine(0, 18 * dpi);
+        ImGui::BeginGroup();
+        ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted("Signal über Entfernung"); ImGui::PopFont();
+        const float gw = avail - plot - 18 * dpi, gh = plot - ImGui::GetTextLineHeightWithSpacing() * 3;
+        const ImVec2 g0 = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(gw, gh));
+        const ImVec2 g1(g0.x + gw, g0.y + gh);
+        dl->AddRectFilled(g0, g1, col::rgb(22, 23, 27));
+        int last = 0, mxc = 1;
+        for (int d = 0; d < adsbx::kDistBins; d++) for (int l = 0; l < adsbx::kLevelBins; l++) { const int n = r.scatter[(size_t)d * adsbx::kLevelBins + l]; if (n) { last = std::max(last, d); mxc = std::max(mxc, n); } }
+        const int nd = std::max(5, last + 2);
+        const float cw = gw / nd, chh = gh / adsbx::kLevelBins;
+        for (int d = 0; d < nd && d < adsbx::kDistBins; d++)
+            for (int l = 0; l < adsbx::kLevelBins; l++) {
+                const int n = r.scatter[(size_t)d * adsbx::kLevelBins + l];
+                if (!n) continue;
+                const float t = std::log((float)n + 1) / std::log((float)mxc + 1);
+                dl->AddRectFilled(ImVec2(g0.x + d * cw, g1.y - (l + 1) * chh), ImVec2(g0.x + (d + 1) * cw, g1.y - l * chh), col::rgb(140, 126, 255, (int)(40 + 200 * t)));
+            }
+        std::vector<ImVec2> mean;
+        for (int d = 0; d < nd && d < adsbx::kDistBins; d++) if (r.meanN[(size_t)d] >= 5) mean.push_back(ImVec2(g0.x + (d + 0.5f) * cw, g1.y - (r.meanDb[(size_t)d] + 50.f) * chh));
+        if (mean.size() > 1) dl->AddPolyline(mean.data(), (int)mean.size(), col::rgb(250, 204, 21), 0, 2.f * dpi);
+        for (int db = -40; db <= 0; db += 10) { std::snprintf(b, sizeof b, "%d", db); dl->AddText(ImVec2(g0.x + 3, g1.y - (db + 50.f) * chh - ImGui::GetTextLineHeight() * 0.5f), col::faint, b); }
+        for (int km = 0; km <= nd * 10; km += nd > 20 ? 100 : 50) { std::snprintf(b, sizeof b, "%d km", km); dl->AddText(ImVec2(g0.x + km / 10.f * cw, g1.y + 2), col::faint, b); }
+        ImGui::Dummy(ImVec2(1, ImGui::GetTextLineHeight()));
+        ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + gw);
+        ImGui::TextWrapped("dBFS über km, gelb der Mittelwert. Fällt die gelbe Linie schon nah steil ab, ist die Verstärkung zu niedrig oder die Antenne schwach; "
+                           "liegen nahe Flugzeuge oben am Rand (über −3 dBFS), ist die Verstärkung zu hoch.");
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        ImGui::EndGroup();
+    }
+
     // ---------------------------------------------------------------- weather
     void weatherTab(float h) {
         std::vector<const dect2::AdsbAircraft*> w;
@@ -1189,6 +1566,8 @@ public:
         v.push_back(fieldBool("verlauf", histOn_));
         v.push_back(fieldInt("verlauf_ansicht", histMode_, 0, 1));
         v.push_back(fieldInt("verlauf_zeitraum", histRange_, 0, 5));
+        v.push_back(fieldInt("auswertung_zeitraum", repRange_, 0, 4));
+        v.push_back({"auswertung_reiter", [this] { return std::to_string(repTab_); }, [this](const std::string& x) { try { repTab_ = repTabReq_ = std::clamp(std::stoi(x), 0, 3); } catch (...) {} }});
         return v;
     }
     void applySettings() override { refReq_.store(true); map::setOnline(online_); mapCentred_ = false; adsbx::hist::setOn(histOn_); }
@@ -1233,6 +1612,13 @@ private:
     std::string heatKey_;
     std::vector<int> heat_;
     int heatMax_ = 1;
+    // evaluations
+    std::thread repThread_;
+    std::atomic<bool> repBusy_{false};
+    std::shared_ptr<adsbx::Report> report_;
+    int repRange_ = 0, repBand_ = 0, repTab_ = 0, repTabReq_ = 0;
+    bool wideTab_ = false;
+    char logSearch_[48] = {};
 };
 
 // ================================================================ AIS
