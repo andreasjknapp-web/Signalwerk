@@ -19,11 +19,13 @@ int main() {
     // the database: lines as in tar1090-db's aircraft.csv.gz, compressed with gzip
     const std::string csv = "3C6586;D-AIBF;A319;00;AIRBUS A-319;2010;Lufthansa;\n3F8A12;54+01;A400;10;AIRBUS A-400M;;Luftwaffe;\n"
                             "A00001;N1;;0001;;;;\nAE1234;;H60;10;SIKORSKY UH-60;;US Army;\n";
-    { std::FILE* f = std::fopen((dir / "a.csv").string().c_str(), "wb"); std::fwrite(csv.data(), 1, csv.size(), f); std::fclose(f); }
-    const std::string cmd = "gzip -c '" + (dir / "a.csv").string() + "' > '" + (dir / "a.csv.gz").string() + "'";
-    CHECK(std::system(cmd.c_str()) == 0, "gzip");
-    std::vector<unsigned char> gz;
-    { std::FILE* f = std::fopen((dir / "a.csv.gz").string().c_str(), "rb"); int c; while ((c = std::fgetc(f)) != EOF) gz.push_back((unsigned char)c); std::fclose(f); }
+    // gzip by hand (no gzip program on Windows): header, one stored deflate block, CRC (not checked by the reader) and size
+    std::vector<unsigned char> gz = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 1};
+    const uint16_t len = (uint16_t)csv.size(), nlen = (uint16_t)~len;
+    gz.push_back(len & 255); gz.push_back(len >> 8); gz.push_back(nlen & 255); gz.push_back(nlen >> 8);
+    gz.insert(gz.end(), csv.begin(), csv.end());
+    for (int i = 0; i < 4; i++) gz.push_back(0);
+    for (int i = 0; i < 4; i++) gz.push_back((unsigned char)(csv.size() >> (8 * i)));
     std::string err;
     CHECK(db::loadGzip(gz, &err), "loadGzip: %s", err.c_str());
     CHECK(db::count() == 4, "count %d", db::count());
