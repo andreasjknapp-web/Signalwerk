@@ -57,6 +57,8 @@ jobs:
           Copy-Item third_party/flag-icons/LICENSE paket/Signalwerk/Lizenzen/flag-icons-MIT.txt
           New-Item -ItemType Directory -Force -Path paket/Signalwerk/Pi-Helfer | Out-Null
           Copy-Item pi/* paket/Signalwerk/Pi-Helfer/
+          New-Item -ItemType Directory -Force -Path paket/Signalwerk/Funkbude-Kopplung | Out-Null
+          Copy-Item tools/funkbude/* paket/Signalwerk/Funkbude-Kopplung/
           Copy-Item README.md, CHANGES.md, LICENSE paket/Signalwerk/
           Copy-Item third_party/rnnoise/COPYING paket/Signalwerk/Lizenzen/RNNoise-BSD.txt
           Copy-Item third_party/imgui/LICENSE.txt paket/Signalwerk/Lizenzen/DearImGui-MIT.txt

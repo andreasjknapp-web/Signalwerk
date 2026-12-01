@@ -365,3 +365,9 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 ### Prüfung
 - `tests/test_ais_rhein.cpp`: zwei Binnenschiffe als echte AIS-Bursts (Position + Inland-Daten) durch das Modul, Richtung, Logbuch,
   Wiederkehr nach zwei Stunden, Auswertung, Antwort von PEGELONLINE.
+
+## Paket 10d: Funkbude-Kopplung (01.12.2026)
+
+- `tools/funkbude/signalwerk_kopplung.py`: Verbindung zu Signalwerks rigctl-Server (Frequenz/Betriebsart verfolgen, abstimmen,
+  Neuverbindung), EiBi-Zeit- und Tageslogik (über Mitternacht, „Mo-Fr“, „1245“), Senderfinder, EiBi-Leser; Anleitung zum Einbau.
+- Geprüft mit `test_signalwerk_kopplung.py` gegen einen nachgebildeten und gegen den echten rigctl-Server (`test_rigctl --halten`).

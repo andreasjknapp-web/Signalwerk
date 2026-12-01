@@ -44,12 +44,21 @@ static std::string ask(sock_t s, const std::string& cmd, int lines) {
     return got;
 }
 
-int main() {
+int main(int argc, char** argv) {
     Module* rx = makeReceiver();
     receiverSetForTest(rx, 1, 14074000);   // USB, 20 m FT8
     RigTarget* t = dynamic_cast<RigTarget*>(rx);
     CHECK(t, "receiver is no rig target");
     rigctl::setTarget(t, "Empfänger");
+    // "--halten 45321 20": a real server for 20 s for other test programs (tools/funkbude: SW_RIGCTL_PORT=45321 python -m unittest ...)
+    if (argc > 3 && std::string(argv[1]) == "--halten") {
+        std::string err;
+        if (!rigctl::start(std::atoi(argv[2]), false, &err)) { std::printf("%s\n", err.c_str()); return 1; }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(std::atoi(argv[3]));
+        while (std::chrono::steady_clock::now() < until) { rigctl::service(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+        rigctl::stop();
+        return 0;
+    }
 
     // straight
     CHECK(rigctl::handle("f") == "14074000\n", "f: %s", rigctl::handle("f").c_str());

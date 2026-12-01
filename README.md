@@ -248,6 +248,10 @@ Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
 - **Logbuch und Auswertung:** jeder Besuch (Zeit, Richtung, Tiefgang, Ladung, Gefahrgut); Stammgäste, Tageszeiten, Wochentage, Rekorde.
 - **Pegel:** Wasserstand eines wählbaren Rheinpegels und des Richtpegels Kaub von PEGELONLINE (freie Daten der WSV), mit Trend.
 
+**Funkbude koppeln:** Ordner `Funkbude-Kopplung` im Download (`tools/funkbude/`): `signalwerk_kopplung.py` lässt die Funkbude über
+rigctl sehen, worauf Signalwerk steht, und den passenden EiBi-Sender markieren; ein Klick in der Funkbude stimmt Signalwerk ab.
+Anleitung in `ANLEITUNG.md`.
+
 **Sprache sauber machen – Vorher/Nachher**
 - **Sprachentrauscher (DeepFilterNet):** KI-Rauschunterdrückung (DeepFilterNet 3). Braucht `df.dll` und `DeepFilterNet3_onnx.tar.gz`
   neben `Signalwerk.exe` (liegen im Download bei). Das Modell lädt beim Start im Hintergrund; bis dahin geht der Ton unverändert durch.
