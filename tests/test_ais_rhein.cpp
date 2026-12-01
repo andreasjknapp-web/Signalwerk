@@ -35,7 +35,7 @@ static dect2::ais::Bits inland(uint32_t mmsi, const char* eni, int lenDm, int be
 int main() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "sw_ais_rhein";
-    fs::remove_all(dir);
+    { std::error_code ec; fs::remove_all(dir, ec); }
     aislog::setDir(dir.string());
 
     CHECK(aislog::directionOf(180, 0) == 1 && aislog::directionOf(10, 0) == -1 && aislog::directionOf(90, 0) == 0, "directions");
@@ -108,7 +108,7 @@ int main() {
         CHECK(aislog::parseGauges(js, g) && g.size() == 2 && g[0].name == "MAXAU" && std::fabs(g[1].levelCm - 182) < 0.1 && g[1].time.rfind("2026-12-01T16:15", 0) == 0, "gauges");
         CHECK(!aislog::parseGauges("{kaputt", g), "bad answer");
     }
-    fs::remove_all(dir);
+    { std::error_code ec; fs::remove_all(dir, ec); }
     std::printf(fails ? "test_ais_rhein: %d FAIL\n" : "test_ais_rhein: ok\n", fails);
     return fails ? 1 : 0;
 }

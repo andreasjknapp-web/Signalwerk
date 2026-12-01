@@ -60,7 +60,7 @@ int main() {
 #endif
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "sw_sensor_test";
-    fs::remove_all(dir);
+    { std::error_code ec; fs::remove_all(dir, ec); }
     sensorlog::setDir(dir.string());
 
     // ---- one rtl_433 line
@@ -113,7 +113,9 @@ int main() {
     }
     // ---- the analysis
     {
-        fs::remove_all(dir);
+        sensorlog::setDir((dir / "x").string());   // closes the open day file first (Windows cannot delete an open file)
+        std::error_code ec;
+        fs::remove_all(dir, ec);
         sensorlog::setDir(dir.string());
         const int64_t now = 1796137948;
         auto rec = [](int64_t t, const char* model, const char* id, const char* kind, float snr, int src) {
@@ -148,7 +150,9 @@ int main() {
         const auto un = sensorlog::unknowns(now, 7);
         CHECK(un.size() == 1 && un[0].pulses == 48 && un[0].code == "OOK PWM", "unknown signals (%d)", (int)un.size());
     }
-    fs::remove_all(dir);
+    sensorlog::setDir((dir / "x").string());
+    std::error_code ec;
+    fs::remove_all(dir, ec);
     std::printf(fails ? "test_sensors: %d FAIL\n" : "test_sensors: ok\n", fails);
     return fails ? 1 : 0;
 }

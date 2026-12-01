@@ -12,7 +12,7 @@ static int fails = 0;
 int main() {
     namespace fs = std::filesystem;
     const fs::path d = fs::temp_directory_path() / "sw_fax_gallery";
-    fs::remove_all(d);
+    { std::error_code ec; fs::remove_all(d, ec); }
     fs::create_directories(d);
     for (const char* n : {"Wetterfax_2026-12-01_052312.png", "Wetterfax_2026-11-30_052401.png", "Wetterfax_2026-11-29_052250.png",
                           "Wetterfax_2026-11-30_184501.png", "Wetterfax_2026-12-01_184455.png", "Wetterfax_2026-12-02_000501.png",
@@ -30,7 +30,7 @@ int main() {
     // the 18:45 chart: two days
     film = sw::faxTestFilm(dir, 2, true);        // index 2 = 30.11. 18:45
     CHECK(film.size() == 2, "18:45 chart on 2 days (%d)", (int)film.size());
-    fs::remove_all(d);
+    { std::error_code ec; fs::remove_all(d, ec); }
     std::printf(fails ? "test_fax_gallery: %d FAIL\n" : "test_fax_gallery: ok\n", fails);
     return fails ? 1 : 0;
 }
