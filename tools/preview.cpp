@@ -5,6 +5,9 @@
 #include "ui/map_view.h"
 #include "core/rack.h"
 #include "modules/modules.h"
+#include "modules/adsb_extra.h"
+#include <filesystem>
+#include <ctime>
 #include "dect2/marine/marine_fax.h"
 #include "dect2/psk/psk_gen.h"
 #include "dect2/adsb/adsb_encode.h"
@@ -299,12 +302,13 @@ int main(int argc, char** argv) {
         const double rate = 2.0e6;
         dect2::AdsbMixer mix(rate, 2.0);
         dect2::AdsbNoise noise(rate, 2.0, 22, 0.1, 7);
-        struct Ac { uint32_t icao; const char* call; int alt, vr; double lat, lon, spd, trk; int sq; };
+        struct Ac { uint32_t icao; const char* call; int alt, vr; double lat, lon, spd, trk; int sq; int cat = 0; };
         const Ac acs[] = {{0x3C6586, "DLH4AB", 36000, 0, 50.30, 7.90, 450, 100, 0},  {0x4B1815, "SWR12K", 24000, -1280, 49.60, 9.30, 410, 320, 0},
                           {0x3C4DC3, "DLH9TK", 7800, -960, 49.95, 8.20, 250, 75, 0},  {0x400A2B, "EZY73GL", 38000, 0, 50.60, 8.00, 470, 130, 0},
                           {0x3C66E9, "CFG5KW", 12500, 1920, 50.00, 8.70, 320, 250, 0}, {0x484C51, "KLM18T", 31000, 0, 50.70, 9.60, 440, 220, 7700},
                           {0x3C5EF8, "DLH2CW", 4200, -700, 50.12, 8.95, 200, 255, 0},  {0x440CE1, "AUA121", 33000, 0, 49.45, 7.70, 455, 40, 0},
-                          {0xA1B2C3, "UAL926", 35000, 0, 50.95, 8.30, 480, 290, 0}};
+                          {0xA1B2C3, "UAL926", 35000, 0, 50.95, 8.30, 480, 290, 0},   {0x3F8A12, "GAF681", 22000, 0, 50.45, 8.60, 330, 60, 0, 5},
+                          {0x3DDC5A, "CHX29", 1500, 0, 50.08, 8.45, 110, 300, 0, 7}};
         const double T = 120;
         std::vector<dect2::AdsbTx> txs;
         int k = 0;
@@ -315,7 +319,7 @@ int main(int argc, char** argv) {
                 const int alt = a.alt + (int)(a.vr * t / 60);
                 dect2::AdsbTx tx; tx.amp = 0.1f;
                 const int kind = k % 6;
-                if (kind == 0) tx.frame = dect2::adsb::encodeIdentification(a.icao, 5, 4, a.alt < 10000 ? 2 : 3, a.call);
+                if (kind == 0) tx.frame = dect2::adsb::encodeIdentification(a.icao, 5, 4, a.cat ? a.cat : a.alt < 10000 ? 2 : 3, a.call);
                 else if (kind == 3) tx.frame = dect2::adsb::encodeVelocity(a.icao, 5, a.spd, a.trk, a.vr, true, 175);
                 else if (kind == 5) tx.frame = a.sq ? dect2::adsb::encodeAircraftStatus(a.icao, 5, 1, a.sq) : dect2::adsb::encodeTargetState(a.icao, 5, (alt / 1000) * 1000 + 1000, 1013.0, a.trk, 9);
                 else tx.frame = dect2::adsb::encodeAirbornePosition(a.icao, 5, 11, alt, false, kind == 2 || kind == 4, lat, lon);
@@ -333,8 +337,39 @@ int main(int argc, char** argv) {
         for (int b = 0; b < (int)(T * 100); b++) { mix.render(in.iq.data(), in.iq.size()); noise.add(in.iq.data(), in.iq.size()); const sw::Signal* ins[1] = {&in}; ad->process(ins, &out); if (b % 50 == 49) sw::rtlDecoderSync(ad); }
         sw::rtlDecoderSync(ad);
         const int tab = argc > 6 ? std::atoi(argv[6]) : 1;
-        sw::adsbTestSelect(ad, tab == 4 ? 0x484C51 : 0x3C6586, 8, tab);
-        if (s.view == 1) for (auto& f : ad->fields()) if (f.key == "grosses_fenster") f.set("1");   // the signal path shows it on the stage
+        // paket 9b: the aircraft database from a file (SW_ADSB_DB = aircraft.csv.gz of tar1090-db), a made-up history for the Verlauf tab
+        if (const char* dbp = std::getenv("SW_ADSB_DB")) {
+            std::FILE* f = std::fopen(dbp, "rb");
+            std::vector<unsigned char> gz;
+            if (f) { int c; while ((c = std::fgetc(f)) != EOF) gz.push_back((unsigned char)c); std::fclose(f); }
+            std::string e;
+            if (!sw::adsbx::db::loadGzip(gz, &e)) std::fprintf(stderr, "database: %s\n", e.c_str());
+        }
+        if (tab == 5) {
+            const std::string hd = (std::filesystem::temp_directory_path() / "sw_preview_hist").string();
+            std::filesystem::remove_all(hd);
+            sw::adsbx::hist::setDir(hd);
+            std::mt19937 g(3);
+            std::uniform_real_distribution<double> u(0, 1);
+            const uint32_t now = (uint32_t)std::time(nullptr);
+            for (int fl = 0; fl < 260; fl++) {   // airways through the area, approaches towards Frankfurt
+                const bool appr = fl % 3 == 0;
+                const double a0 = u(g) * 6.283, r0 = 1.6 + u(g) * 0.6;
+                double lat = 50.03 + r0 * std::cos(a0) * 0.8, lon = 8.57 + r0 * std::sin(a0) * 1.2;
+                const double tl = appr ? 50.03 + (u(g) - 0.5) * 0.05 : 50.03 - r0 * std::cos(a0 + 0.4) * 0.8, tn = appr ? 8.57 + (u(g) - 0.5) * 0.08 : 8.57 - r0 * std::sin(a0 + 0.4) * 1.2;
+                const uint32_t t0 = now - 8 * 3600 + (uint32_t)(u(g) * 8 * 3600);
+                const int alt0 = appr ? 12000 : 30000 + (int)(u(g) * 9000);
+                const uint32_t icao = 0x3C0000 + (uint32_t)fl;
+                for (int i = 0; i <= 90; i++) {
+                    const double f = i / 90.0;
+                    sw::adsbx::hist::record(t0 + i * 12, icao, lat + (tl - lat) * f, lon + (tn - lon) * f, true, appr ? (int)(alt0 * (1 - f)) : alt0, false);
+                }
+            }
+            sw::adsbx::hist::flush();
+        }
+        sw::adsbTestSelect(ad, tab == 4 ? 0x484C51 : 0x3C6586, tab == 5 ? 7 : 8, tab);
+        if (s.view == 1) for (auto& f : ad->fields()) if (f.key == "grosses_fenster") f.set("1");
+        if (std::getenv("SW_HEAT")) for (auto& f : ad->fields()) if (f.key == "verlauf_ansicht") f.set("1");   // the signal path shows it on the stage
     }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal

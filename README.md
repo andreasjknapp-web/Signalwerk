@@ -97,6 +97,25 @@ Frequenz per Klick. Liegt die Frequenz nicht im IQ-Band, meldet das Modul es (ro
 
 „Speichern“ legt eine CSV- bzw. Textdatei in `Dokumente\Signalwerk\Decoder` ab.
 
+### ADS-B nach dem Vorbild von tar1090
+
+Aus [tar1090](https://github.com/wiedehopf/tar1090) übernommen, was mit einem Stick an einem Standort wirklich hilft:
+
+- **Flaggen** des Landes (aus der ICAO-Adresse) in Tabelle, Details und Kartenbeschriftung (Flaggen: flag-icons, MIT).
+- **Symbole nach Flugzeugart:** Strahlflugzeug, Großraumflugzeug, Propeller, Hubschrauber, Kampfjet, Segler, Ballon, Drohne, Bodenfahrzeug.
+- **Höhenfarben wie tar1090** für Symbole, Spuren und Tabelle, mit Farblegende auf der Karte.
+- **Flugzeug-Datenbank:** in den Einstellungen „Flugzeug-Datenbank laden“ (einmal ≈ 9 MB von GitHub, die tar1090-Datenbank von
+  Mictronics; bleibt im Ordner `%APPDATA%\Signalwerk`, wird nicht mit Signalwerk verteilt). Danach ohne Internet: Kennzeichen, Typ,
+  Typname, Baujahr, Betreiber.
+- **Militär / Behörden:** Kennzeichnung „MIL“ (Datenbank und die bekannten Militär-Adressbereiche), PIA- und LADD-Adressen.
+- **Tabelle:** Spalten per Rechtsklick auf die Kopfzeile ein- und ausblenden (Land, Kennzeichen, Typ, Betreiber, Signal …), Klick
+  auf eine Spalte sortiert, Spalten lassen sich verschieben; Doppelklick auf eine Zeile zeigt das Flugzeug auf der Karte.
+- **Filter** über Tabelle und Karte: Suche (Rufzeichen, Kennzeichen, Typ, Betreiber, Adresse), Höhe von–bis, nur Militär, nur mit Position.
+- **Tastatur auf der Karte:** W/A/S/D verschieben, Q/E zoomen, Esc Auswahl aufheben, B Karte abdunkeln.
+- **Verlauf:** jede bestätigte Position wird mitgeschrieben (je Flugzeug höchstens alle 10 s, eine Datei pro Tag im Ordner
+  `ADS-B-Verlauf`, etwa 5–10 MB pro Tag, abschaltbar). Im Reiter „Verlauf“: **Wiedergabe** mit Zeitregler (10× bis 1200×) und
+  **Heatmap** für die letzte Stunde bis 7 Tage.
+
 ### Messgeräte und Störungssuche für IQ (aus OnAir)
 
 Jedes ist ein eigenes Modul mit IQ-Eingang und -Ausgang; es reicht das IQ unverändert weiter und kann hinter einen Spektrum-Explorer
@@ -195,4 +214,5 @@ GitHub Actions baut bei jeder Änderung unter Windows und Linux und veröffentli
 GPL-3.0-or-later (wie OnAir), siehe [LICENSE](LICENSE). Module und Signalverarbeitung stammen aus OnAir: https://github.com/adswill/OnAir.
 Der RTL-SDR-Blog-Treiber steht unter GPL-2.0-or-later, libusb unter LGPL-2.1-or-later (Quelltext liegt in `third_party/` bei),
 RNNoise steht unter BSD-3-Clause, Dear ImGui unter MIT, miniaudio unter MIT-0 / Public Domain, die Schriften Inter und JetBrains Mono
-unter der SIL Open Font License 1.1.
+unter der SIL Open Font License 1.1. Die Flaggen stammen aus flag-icons (MIT, `third_party/flag-icons`), gezeichnet mit nanosvg
+(zlib, `third_party/nanosvg`, nur für das Werkzeug `tools/make_flags.cpp`). WDSP (Warren Pratt, NR0V) steht unter GPL-3.0.

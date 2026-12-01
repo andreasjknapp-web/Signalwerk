@@ -18,6 +18,7 @@
 #include "dect2/packet/packet_rx.h"
 #include "dect2/pager/pager_rx.h"
 #include "dect2/pager/pager_tel.h"
+#include "adsb_extra.h"
 #include "ui/map_view.h"
 #include "ui/widgets.h"
 #include <algorithm>
@@ -29,7 +30,9 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <ctime>
 #include <thread>
+#include <unordered_map>
 
 namespace sw {
 namespace {
@@ -321,25 +324,23 @@ std::string raDe(std::string t) {
     for (auto [a, b] : r) for (size_t p; (p = t.find(a)) != std::string::npos;) t.replace(p, std::strlen(a), b);
     return t;
 }
-// altitude colours: ground grey, then green (low) .. yellow .. orange .. magenta .. violet (40000 ft and above)
-ImU32 altColour(bool hasAlt, int ft, bool ground, int alpha = 255) {
-    if (ground) return col::rgb(150, 154, 160, alpha);
-    if (!hasAlt) return col::rgb(220, 222, 226, alpha);
-    static const float stops[][4] = {{0, 70, 200, 90}, {5000, 160, 220, 60}, {12000, 240, 200, 50}, {22000, 245, 130, 50}, {32000, 235, 70, 140}, {42000, 170, 110, 245}};
-    const float f = (float)std::clamp(ft, 0, 42000);
-    int i = 0;
-    while (i < 4 && f > stops[i + 1][0]) i++;
-    const float t = (f - stops[i][0]) / (stops[i + 1][0] - stops[i][0]);
-    auto mix = [&](int c) { return (int)std::lround(stops[i][c] + t * (stops[i + 1][c] - stops[i][c])); };
-    return col::rgb(mix(1), mix(2), mix(3), alpha);
-}
+// altitude colours: tar1090's scale (adsb_extra.cpp)
+ImU32 altColour(bool hasAlt, int ft, bool ground, int alpha = 255) { return adsbx::altColour(hasAlt, ft, ground, alpha); }
 const char* kBandColNames[] = {"unter 3000 m", "3000–6000 m", "6000–9000 m", "9000–12000 m", "über 12000 m"};
 ImU32 bandColour(int b) { const int ft[] = {3000, 15000, 25000, 35000, 42000}; return altColour(true, ft[std::clamp(b, 0, 4)], false); }
 
 class AdsbModule : public IqDecoderBase {
 public:
-    AdsbModule() { rx_.setCorrection(2); }
-    ~AdsbModule() override { stopWorker(); }
+    AdsbModule() {
+        rx_.setCorrection(2);
+        static bool dbStarted = false;   // the aircraft database: read once in the background when it is on this computer
+        if (!dbStarted) { dbStarted = true; adsbx::db::loadAsync(); }
+    }
+    ~AdsbModule() override {
+        stopWorker();
+        if (histThread_.joinable()) histThread_.join();
+        adsbx::hist::flush();
+    }
     const char* typeId() const override { return "adsb"; }
     const char* fileTag() const override { return "ADS-B"; }
     void band(double rate, double centre) override {
@@ -352,7 +353,18 @@ public:
         if (clearReq_.exchange(false)) rx_.clearAircraft();
         rx_.feed(x, n);
     }
-    void poll() override { dect2::AdsbTelemetry t; if (rx_.telemetry(t, seq_)) { seq_ = t.seq; t.frames.clear(); std::lock_guard<std::mutex> lk(mu_); tel_ = std::move(t); } }
+    void poll() override {
+        dect2::AdsbTelemetry t;
+        if (!rx_.telemetry(t, seq_)) return;
+        seq_ = t.seq;
+        t.frames.clear();
+        // the history on disk (Verlauf): fresh, confirmed positions only
+        const uint32_t now = (uint32_t)std::time(nullptr);
+        for (const auto& a : t.aircraft)
+            if (a.hasPos && a.posAgeSec < 3 && a.posKind >= 2 && (a.trust < 0 || a.trust >= 50)) adsbx::hist::record(now, a.icao, a.lat, a.lon, a.hasAlt, a.altFt, a.ground);
+        std::lock_guard<std::mutex> lk(mu_);
+        tel_ = std::move(t);
+    }
     bool hasProblem() const override { return !tuned_.load() || !fast_.load(); }
 
     // ---------------------------------------------------------------- the window
@@ -366,6 +378,7 @@ public:
         statusLine(tel_.state == 2, s);
         if (!tuned_.load()) warnLine("Der Stick muss auf 1090 MHz stehen.");
         if (!fast_.load()) warnLine("ADS-B braucht mindestens 2 MS/s Abtastrate (am Stick 2,4 MS/s einstellen).");
+        filterBar();
         const dect2::AdsbAircraft* sel = selected();
         const float avail = ImGui::GetContentRegionAvail().x;
         const bool side = avail > 760 * dpi;                 // big window: the details beside, else under
@@ -379,6 +392,7 @@ public:
             if (ImGui::BeginTabItem("Karte", nullptr, tabReq_ == 1 ? ImGuiTabItemFlags_SetSelected : 0)) { mapTab(ih); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("Wetter", nullptr, tabReq_ == 2 ? ImGuiTabItemFlags_SetSelected : 0)) { weatherTab(ih); ImGui::EndTabItem(); }
             if (ImGui::BeginTabItem("Reichweite", nullptr, tabReq_ == 3 ? ImGuiTabItemFlags_SetSelected : 0)) { rangeTab(ih); ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("Verlauf", nullptr, tabReq_ == 5 ? ImGuiTabItemFlags_SetSelected : 0)) { historyTab(ih); ImGui::EndTabItem(); }
             int warnN = 0;
             for (const auto& a : tel_.aircraft) if (a.emergency || (a.hasSquawk && squawkDe(a.squawk)) || a.hasRa || (a.trust >= 0 && a.trust < 80)) warnN++;
             char tn[48]; std::snprintf(tn, sizeof tn, warnN ? "Warnungen (%d)###warn" : "Warnungen###warn", warnN);
@@ -406,38 +420,178 @@ public:
     }
     static std::string callOf(const dect2::AdsbAircraft& a) { char b[16]; std::snprintf(b, sizeof b, "%06X", a.icao & 0xFFFFFF); return a.callsign.empty() ? b : a.callsign; }
 
+    // ---------------------------------------------------------------- the database, the filter
+    const adsbx::DbInfo* info(uint32_t icao) {
+        const int n = adsbx::db::count();
+        if (n != dbCount_) { dbCache_.clear(); dbCount_ = n; }
+        if (!n) return nullptr;
+        auto it = dbCache_.find(icao);
+        if (it == dbCache_.end()) {
+            adsbx::DbInfo d;
+            const bool ok = (icao & 0x1000000) == 0 && adsbx::db::lookup(icao, d);
+            if (!ok) d.reg = "\x01";   // marks "not in the database"
+            it = dbCache_.emplace(icao, d).first;
+            if (dbCache_.size() > 20000) dbCache_.clear();
+        }
+        return it->second.reg == "\x01" ? nullptr : &it->second;
+    }
+    std::string regOf(const dect2::AdsbAircraft& a) {
+        const adsbx::DbInfo* d = info(a.icao);
+        if (d && !d->reg.empty()) return d->reg;
+        return (a.icao & 0x1000000) ? std::string() : dect2::adsbAlgorithmicRegistration(a.icao & 0xFFFFFF);
+    }
+    bool passes(const dect2::AdsbAircraft& a) {
+        if (onlyPos_ && !a.hasPos) return false;
+        if (a.hasAlt && !a.ground && (a.altFt < altMin_ || (altMax_ < 50000 && a.altFt > altMax_))) return false;
+        if ((altMin_ > 0) && (a.ground || !a.hasAlt)) return false;
+        const adsbx::DbInfo* d = info(a.icao);
+        if (onlyMil_ && !adsbx::isMilitary(a.icao, d)) return false;
+        if (search_[0]) {
+            std::string q = search_;
+            for (char& c : q) c = (char)std::toupper((unsigned char)c);
+            char hx[8]; std::snprintf(hx, sizeof hx, "%06X", a.icao & 0xFFFFFF);
+            std::string hay = std::string(hx) + "|" + a.callsign + "|" + regOf(a) + (d ? "|" + d->type + "|" + d->desc + "|" + d->owner : "");
+            for (char& c : hay) c = (char)std::toupper((unsigned char)c);
+            if (hay.find(q) == std::string::npos) return false;
+        }
+        return true;
+    }
+    void filterBar() {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        ImGui::SetNextItemWidth(170 * dpi);
+        ImGui::InputTextWithHint("##adsbq", "Suche: Rufzeichen, Kennzeichen, Typ …", search_, sizeof search_);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(210 * dpi);
+        if (ImGui::DragIntRange2("##alt", &altMin_, &altMax_, 100.f, 0, 50000, altMin_ == 0 ? "ab Boden" : "ab %d ft", altMax_ >= 50000 ? "bis oben" : "bis %d ft")) dirty_ = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Höhe von – bis (ziehen); 0 und 50000: keine Grenze");
+        ImGui::SameLine();
+        if (ImGui::Checkbox("nur Militär", &onlyMil_)) dirty_ = true;
+        ImGui::SameLine();
+        if (ImGui::Checkbox("nur mit Position", &onlyPos_)) dirty_ = true;
+        int shown = 0;
+        for (const auto& a : tel_.aircraft) if (passes(a)) shown++;
+        const bool filtered = search_[0] || altMin_ > 0 || altMax_ < 50000 || onlyMil_ || onlyPos_;
+        if (filtered) {
+            ImGui::SameLine();
+            ImGui::TextColored(col::v(col::dim), "%d von %d", shown, (int)tel_.aircraft.size());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Filter aus")) { search_[0] = 0; altMin_ = 0; altMax_ = 50000; onlyMil_ = onlyPos_ = false; dirty_ = true; }
+        }
+    }
+
+    // the columns of the table: chosen by right click on the header, kept with the chain
+    enum Col { CFlag, CIcao, CCall, CReg, CType, CSquawk, CAlt, CSpeed, CTrack, CVrate, CDist, CSignal, CMsgs, CAge, COwner, CPos, CDesc, CCount };
     void table(float h) {
-        if (!beginTable("##ac", 11, h)) return;
-        for (const char* c : {"Adresse", "Rufzeichen", "Squawk", "Höhe", "Geschw.", "Kurs", "Steigen", "Position", "Entfernung", "Nachr.", "zuletzt"}) ImGui::TableSetupColumn(c);
+        static const char* const names[CCount] = {"Land", "Adresse", "Rufzeichen", "Kennzeichen", "Typ", "Squawk", "Höhe", "Geschw.", "Kurs", "Steigen",
+                                                  "Entfernung", "Signal", "Nachr.", "zuletzt", "Betreiber", "Position", "Typname"};
+        const ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable |
+                                   ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Sortable | ImGuiTableFlags_Hideable | ImGuiTableFlags_Reorderable;
+        if (!ImGui::BeginTable("##ac2", CCount, fl, ImVec2(-1, h))) return;
+        for (int i = 0; i < CCount; i++) {
+            ImGuiTableColumnFlags cf = 0;
+            if (i == CFlag) cf |= ImGuiTableColumnFlags_NoSort;
+            if (i == CAlt) cf |= ImGuiTableColumnFlags_PreferSortDescending;
+            ImGui::TableSetupColumn(names[i], cf);
+        }
         ImGui::TableSetupScrollFreeze(0, 1);
+        if (!colsApplied_) {   // the saved choice of columns
+            for (int i = 0; i < CCount; i++) ImGui::TableSetColumnEnabled(i, (cols_ >> i) & 1);
+            colsApplied_ = true;
+        } else {
+            uint32_t m = 0;
+            for (int i = 0; i < CCount; i++) if (ImGui::TableGetColumnFlags(i) & ImGuiTableColumnFlags_IsEnabled) m |= 1u << i;
+            if (m != cols_) { cols_ = m; dirty_ = true; }
+        }
         ImGui::TableHeadersRow();
-        for (const auto& a : tel_.aircraft) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            char b[64];
-            std::snprintf(b, sizeof b, "%06X##r%06X", a.icao & 0xFFFFFF, a.icao);
+        std::vector<const dect2::AdsbAircraft*> rows;
+        for (const auto& a : tel_.aircraft) if (passes(a)) rows.push_back(&a);
+        if (ImGuiTableSortSpecs* ss = ImGui::TableGetSortSpecs(); ss && ss->SpecsCount > 0) {
+            const int c = ss->Specs[0].ColumnIndex;
+            const bool desc = ss->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+            auto num = [&](const dect2::AdsbAircraft* a) -> double {
+                switch (c) {
+                case CIcao: return a->icao & 0xFFFFFF;
+                case CSquawk: return a->hasSquawk ? a->squawk : -1;
+                case CAlt: return a->ground ? -1 : a->hasAlt ? a->altFt : -2;
+                case CSpeed: return a->hasSpeed ? a->speedKt : -1;
+                case CTrack: return a->hasHeading ? a->headingDeg : -1;
+                case CVrate: return a->hasVrate ? a->vrateFpm : -1e9;
+                case CDist: return a->hasRange ? a->distNm : 1e9;
+                case CSignal: return a->levelDbfs;
+                case CMsgs: return a->messages;
+                case CAge: return a->ageSec;
+                case CPos: return a->hasPos ? a->lat : -999;
+                default: return 0;
+                }
+            };
+            auto str = [&](const dect2::AdsbAircraft* a) -> std::string {
+                const adsbx::DbInfo* d = info(a->icao);
+                switch (c) {
+                case CCall: return a->callsign.empty() ? "~" : a->callsign;
+                case CReg: { const std::string r = regOf(*a); return r.empty() ? "~" : r; }
+                case CType: return d && !d->type.empty() ? d->type : "~";
+                case COwner: return d && !d->owner.empty() ? d->owner : "~";
+                case CDesc: return d && !d->desc.empty() ? d->desc : "~";
+                default: return {};
+                }
+            };
+            const bool text = c == CCall || c == CReg || c == CType || c == COwner || c == CDesc;
+            std::stable_sort(rows.begin(), rows.end(), [&](auto* x, auto* y) {
+                if (text) { const std::string a = str(x), b = str(y); return desc ? a > b : a < b; }
+                const double a = num(x), b = num(y);
+                return desc ? a > b : a < b;
+            });
+        }
+        const float fh = ImGui::GetTextLineHeight() * 0.78f;
+        for (const auto* ap : rows) {
+            const auto& a = *ap;
+            const adsbx::DbInfo* d = info(a.icao);
+            const auto ctry = dect2::adsbCountry(a.icao & 0xFFFFFF);
+            const bool mil = adsbx::isMilitary(a.icao, d);
             const bool warn = a.emergency || (a.hasSquawk && squawkDe(a.squawk));
-            if (warn) ImGui::PushStyleColor(ImGuiCol_Text, col::warn);
-            if (ImGui::Selectable(b, a.icao == selIcao_, ImGuiSelectableFlags_SpanAllColumns)) selIcao_ = a.icao == selIcao_ ? 0 : a.icao;
-            if (warn) ImGui::PopStyleColor();
-            auto cell = [](const char* t, ImU32 c = 0) { ImGui::TableNextColumn(); if (c) ImGui::PushStyleColor(ImGuiCol_Text, c); ImGui::TextUnformatted(t); if (c) ImGui::PopStyleColor(); };
-            cell(a.callsign.empty() ? "–" : a.callsign.c_str());
-            if (a.hasSquawk) std::snprintf(b, sizeof b, "%04d", a.squawk); else std::snprintf(b, sizeof b, "–");
-            cell(b, a.hasSquawk && squawkDe(a.squawk) ? col::warn : 0);
-            if (a.ground) std::snprintf(b, sizeof b, "am Boden"); else if (a.hasAlt) std::snprintf(b, sizeof b, "%d ft (%d m)", a.altFt, (int)std::lround(a.altFt * 0.3048)); else std::snprintf(b, sizeof b, "–");
-            cell(b, altColour(a.hasAlt, a.altFt, a.ground));
-            if (a.hasSpeed) std::snprintf(b, sizeof b, "%.0f kn (%.0f km/h)", a.speedKt, a.speedKt * 1.852); else std::snprintf(b, sizeof b, "–");
-            cell(b);
-            if (a.hasHeading) std::snprintf(b, sizeof b, "%.0f°", a.headingDeg); else std::snprintf(b, sizeof b, "–");
-            cell(b);
-            if (a.hasVrate) std::snprintf(b, sizeof b, "%+d ft/min", a.vrateFpm); else std::snprintf(b, sizeof b, "–");
-            cell(b);
-            if (a.hasPos) std::snprintf(b, sizeof b, "%.4f, %.4f", a.lat, a.lon); else std::snprintf(b, sizeof b, "–");
-            cell(b);
-            if (a.hasRange) std::snprintf(b, sizeof b, "%.0f km, %.0f°", a.distNm * 1.852, a.bearingDeg); else std::snprintf(b, sizeof b, "–");
-            cell(b);
-            std::snprintf(b, sizeof b, "%u", a.messages); cell(b);
-            cell(("vor " + ago(a.ageSec)).c_str(), col::dim);
+            ImGui::TableNextRow();
+            char b[96];
+            auto cell = [](const char* t, ImU32 c = 0) { if (c) ImGui::PushStyleColor(ImGuiCol_Text, c); ImGui::TextUnformatted(t); if (c) ImGui::PopStyleColor(); };
+            // the first visible column carries the row's selectable
+            bool selDone = false;
+            auto selectable = [&]() {
+                if (selDone) return;
+                selDone = true;
+                std::snprintf(b, sizeof b, "##row%06X", a.icao);
+                ImGui::PushID((int)a.icao);
+                if (ImGui::Selectable(b, a.icao == selIcao_, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick)) {
+                    selIcao_ = a.icao == selIcao_ && !ImGui::IsMouseDoubleClicked(0) ? 0 : a.icao;
+                    if (ImGui::IsMouseDoubleClicked(0) && a.hasPos) { view_.lat = a.lat; view_.lon = a.lon; mapCentred_ = true; tabReq_ = 1; tabReqFrame_ = ImGui::GetFrameCount(); }
+                }
+                ImGui::PopID();
+                ImGui::SameLine(0, 0);
+            };
+            for (int c = 0; c < CCount; c++) {
+                if (!ImGui::TableSetColumnIndex(c)) continue;
+                if (!(ImGui::TableGetColumnFlags(c) & ImGuiTableColumnFlags_IsEnabled)) continue;
+                selectable();
+                switch (c) {
+                case CFlag: adsbx::flagItem(ctry.iso, countryDe(ctry.iso, ctry.name), fh); break;
+                case CIcao: std::snprintf(b, sizeof b, "%06X%s", a.icao & 0xFFFFFF, mil ? "  MIL" : ""); cell(b, mil ? col::rgb(240, 140, 120) : warn ? col::warn : 0); break;
+                case CCall: cell(a.callsign.empty() ? "–" : a.callsign.c_str(), warn ? col::warn : 0); break;
+                case CReg: { const std::string r = regOf(a); cell(r.empty() ? "–" : r.c_str()); break; }
+                case CType: cell(d && !d->type.empty() ? d->type.c_str() : "–"); break;
+                case CSquawk: if (a.hasSquawk) std::snprintf(b, sizeof b, "%04d", a.squawk); else std::snprintf(b, sizeof b, "–"); cell(b, a.hasSquawk && squawkDe(a.squawk) ? col::warn : 0); break;
+                case CAlt:
+                    if (a.ground) std::snprintf(b, sizeof b, "am Boden"); else if (a.hasAlt) std::snprintf(b, sizeof b, "%d ft (%d m)", a.altFt, (int)std::lround(a.altFt * 0.3048)); else std::snprintf(b, sizeof b, "–");
+                    cell(b, altColour(a.hasAlt, a.altFt, a.ground)); break;
+                case CSpeed: if (a.hasSpeed) std::snprintf(b, sizeof b, "%.0f kn (%.0f km/h)", a.speedKt, a.speedKt * 1.852); else std::snprintf(b, sizeof b, "–"); cell(b); break;
+                case CTrack: if (a.hasHeading) std::snprintf(b, sizeof b, "%.0f°", a.headingDeg); else std::snprintf(b, sizeof b, "–"); cell(b); break;
+                case CVrate: if (a.hasVrate) std::snprintf(b, sizeof b, "%+d ft/min", a.vrateFpm); else std::snprintf(b, sizeof b, "–"); cell(b); break;
+                case CDist: if (a.hasRange) std::snprintf(b, sizeof b, "%.0f km, %.0f°", a.distNm * 1.852, a.bearingDeg); else std::snprintf(b, sizeof b, "–"); cell(b); break;
+                case CSignal: std::snprintf(b, sizeof b, "%.0f dBFS", a.levelDbfs); cell(b); break;
+                case CMsgs: std::snprintf(b, sizeof b, "%u", a.messages); cell(b); break;
+                case CAge: cell(("vor " + ago(a.ageSec)).c_str(), col::dim); break;
+                case COwner: cell(d && !d->owner.empty() ? d->owner.c_str() : "–"); break;
+                case CPos: if (a.hasPos) std::snprintf(b, sizeof b, "%.4f, %.4f", a.lat, a.lon); else std::snprintf(b, sizeof b, "–"); cell(b); break;
+                case CDesc: cell(d && !d->desc.empty() ? d->desc.c_str() : "–"); break;
+                }
+            }
         }
         ImGui::EndTable();
     }
@@ -452,14 +606,17 @@ public:
         ImGui::Checkbox("Spuren", &trails_); ImGui::SameLine();
         ImGui::Checkbox("Namen", &labels_); ImGui::SameLine();
         ImGui::Checkbox("Reichweite", &coverage_); ImGui::SameLine();
+        ImGui::Checkbox("dunkel", &dimMap_); ImGui::SameLine();
         if (ImGui::SmallButton("Mitte")) { mapCentred_ = false; }
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
-        ImGui::TextUnformatted("Ziehen: verschieben · Rad: zoomen · Klick: Flugzeug wählen");
+        ImGui::TextUnformatted("Ziehen/WASD: verschieben · Rad/Q E: zoomen · Klick: wählen · Esc: abwählen · B: dunkel");
         ImGui::PopStyleColor();
         const map::Result r = map::begin("##adsbmap", view_, ImVec2(ImGui::GetContentRegionAvail().x, std::max(120.f, h - ImGui::GetFrameHeightWithSpacing())));
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const map::Proj& P = r.proj;
+        mapKeys(r, view_);
+        if (dimMap_) dl->AddRectFilled(P.p0, ImVec2(P.p0.x + P.size.x, P.p0.y + P.size.y), col::rgb(0, 0, 0, 110));
         // own position, range rings, coverage
         if (tel_.refValid) {
             const ImVec2 c = P(tel_.refLat, tel_.refLon);
@@ -487,6 +644,7 @@ public:
         // trails, then aircraft
         if (trails_)
             for (const auto& a : tel_.aircraft) {
+                if (!passes(a)) continue;
                 for (size_t i = 1; i < a.track.size(); i++) {
                     const auto& p = a.track[i - 1];
                     const auto& q = a.track[i];
@@ -496,39 +654,205 @@ public:
         uint32_t near = 0;
         float nearD = 14 * dpi;
         for (const auto& a : tel_.aircraft) {
-            if (!a.hasPos) continue;
+            if (!a.hasPos || !passes(a)) continue;
             const ImVec2 c = P(a.lat, a.lon);
             if (!P.inside(c, 30)) continue;
+            const adsbx::DbInfo* d = info(a.icao);
             const bool isSel = a.icao == selIcao_;
-            const float k = (isSel ? 1.35f : 1.f) * dpi;
-            const double hd = (a.hasHeading ? a.headingDeg : 0) * 3.14159265358979 / 180.0;
-            const float sn = (float)std::sin(hd), cs = (float)std::cos(hd);
-            auto rot = [&](float x, float y) { return ImVec2(c.x + x * cs - y * sn, c.y + x * sn + y * cs); };   // y pointing forward is -y on the screen
-            const ImVec2 tip = rot(0, -11 * k), l = rot(-7 * k, 7 * k), m = rot(0, 3.5f * k), rr = rot(7 * k, 7 * k);
+            const adsbx::Kind kind = adsbx::kindOf(a.category, d ? d->type : std::string());
+            const float size = kind == adsbx::Kind::Heavy ? 1.15f : a.category == "A1" || a.category == "A2" ? 0.85f : 1.f;
+            const float k = (isSel ? 1.3f : 1.f) * dpi;
             const bool stale = a.posAgeSec > 30;
             const ImU32 fill = altColour(a.hasAlt, a.altFt, a.ground, stale ? 120 : 255);
             const bool warn = a.emergency || (a.hasSquawk && squawkDe(a.squawk)) || a.hasRa;
-            if (warn) dl->AddCircle(c, 15 * k, col::warn, 0, 2.f);
-            if (a.hasHeading) { dl->AddTriangleFilled(tip, l, m, fill); dl->AddTriangleFilled(tip, m, rr, fill); dl->AddQuad(tip, l, m, rr, col::rgb(15, 18, 22, 200), 1.f); }
-            else { dl->AddCircleFilled(c, 5 * k, fill); dl->AddCircle(c, 5 * k, col::rgb(15, 18, 22, 200)); }
-            if (isSel) dl->AddCircle(c, 17 * k, col::rgb(255, 255, 255, 220), 0, 1.5f);
+            if (warn) dl->AddCircle(c, 16 * k, col::warn, 0, 2.f);
+            adsbx::drawSymbol(dl, c, a.headingDeg, a.hasHeading, kind, fill, isSel ? col::rgb(255, 255, 255) : col::rgb(12, 14, 18, 220), k * size);
+            if (isSel) dl->AddCircle(c, 18 * k, col::rgb(255, 255, 255, 200), 0, 1.5f);
             if (labels_ && (view_.zoom >= 6 || isSel)) {
-                char t[48];
+                char t[64];
                 if (a.ground) std::snprintf(t, sizeof t, "%s  Boden", callOf(a).c_str());
                 else if (a.hasAlt) std::snprintf(t, sizeof t, "%s  FL%03d", callOf(a).c_str(), (int)std::lround(a.altFt / 100.0));
                 else std::snprintf(t, sizeof t, "%s", callOf(a).c_str());
-                const ImVec2 tp(c.x + 12 * k, c.y - 8 * k), ts = ImGui::CalcTextSize(t);
-                dl->AddRectFilled(ImVec2(tp.x - 2, tp.y - 1), ImVec2(tp.x + ts.x + 2, tp.y + ts.y), col::rgb(18, 21, 26, 190), 3);
-                dl->AddText(tp, isSel ? col::rgb(255, 255, 255) : col::rgb(225, 230, 236), t);
+                std::string line2 = d && !d->type.empty() ? d->type : std::string();
+                if (adsbx::isMilitary(a.icao, d)) line2 += line2.empty() ? "MIL" : "  MIL";
+                const auto ctry = dect2::adsbCountry(a.icao & 0xFFFFFF);
+                const float fh = ImGui::GetTextLineHeight() * 0.72f, fw = adsbx::hasFlag(ctry.iso) ? fh * 4.f / 3.f + 4 : 0;
+                const ImVec2 tp(c.x + 13 * k, c.y - 9 * k), ts = ImGui::CalcTextSize(t);
+                ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.8f);
+                const ImVec2 t2 = line2.empty() ? ImVec2(0, 0) : ImGui::CalcTextSize(line2.c_str());
+                ImGui::PopFont();
+                dl->AddRectFilled(ImVec2(tp.x - 3, tp.y - 1), ImVec2(tp.x + fw + std::max(ts.x, t2.x) + 3, tp.y + ts.y + t2.y + 1), col::rgb(18, 19, 23, 200), 3);
+                if (fw > 0) adsbx::drawFlag(dl, ImVec2(tp.x, tp.y + (ts.y - fh) * 0.5f), fh, ctry.iso);
+                dl->AddText(ImVec2(tp.x + fw, tp.y), isSel ? col::rgb(255, 255, 255) : col::rgb(225, 230, 236), t);
+                if (!line2.empty()) {
+                    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.8f);
+                    dl->AddText(ImVec2(tp.x + fw, tp.y + ts.y), adsbx::isMilitary(a.icao, d) ? col::rgb(240, 150, 130) : col::dim, line2.c_str());
+                    ImGui::PopFont();
+                }
             }
-            if (r.clicked) { const float d = std::hypot(r.clickPos.x - c.x, r.clickPos.y - c.y); if (d < nearD) { nearD = d; near = a.icao; } }
+            if (r.clicked) { const float dd = std::hypot(r.clickPos.x - c.x, r.clickPos.y - c.y); if (dd < nearD) { nearD = dd; near = a.icao; } }
             if (r.hovered && std::hypot(ImGui::GetIO().MousePos.x - c.x, ImGui::GetIO().MousePos.y - c.y) < 12 * dpi) {
-                ImGui::SetTooltip("%s%s%s\n%s", callOf(a).c_str(), a.hasAlt ? ("  " + std::to_string(a.altFt) + " ft").c_str() : "",
-                                  a.hasSpeed ? ("  " + std::to_string((int)a.speedKt) + " kn").c_str() : "", countryDe(dect2::adsbCountry(a.icao & 0xFFFFFF).iso, dect2::adsbCountry(a.icao & 0xFFFFFF).name).c_str());
+                const auto ct = dect2::adsbCountry(a.icao & 0xFFFFFF);
+                ImGui::SetTooltip("%s%s%s\n%s%s%s", callOf(a).c_str(), a.hasAlt ? ("  " + std::to_string(a.altFt) + " ft").c_str() : "",
+                                  a.hasSpeed ? ("  " + std::to_string((int)a.speedKt) + " kn").c_str() : "", countryDe(ct.iso, ct.name).c_str(),
+                                  d && !d->desc.empty() ? ("\n" + d->desc).c_str() : "", d && !d->owner.empty() ? ("\n" + d->owner).c_str() : "");
             }
         }
+        adsbx::altLegend(dl, ImVec2(P.p0.x + 14 * dpi, P.p0.y + P.size.y - 52 * dpi), std::min(320 * dpi, P.size.x - 80 * dpi));
         if (r.clicked) selIcao_ = near;
         map::end(r);
+    }
+
+    // W/A/S/D move, Q/E zoom, Esc deselect, B darker (tar1090's keys); only while the pointer is over the map and no text is typed
+    void mapKeys(const map::Result& r, map::View& v) {
+        if (!r.hovered || ImGui::GetIO().WantTextInput) return;
+        const map::Proj& P = r.proj;
+        auto pan = [&](float fx, float fy) {
+            double la, lo;
+            P.unproject(ImVec2(P.p0.x + P.size.x * (0.5f + fx), P.p0.y + P.size.y * (0.5f + fy)), la, lo);
+            v.lat = std::clamp(la, -84.0, 84.0); v.lon = lo; mapCentred_ = true;
+        };
+        if (ImGui::IsKeyPressed(ImGuiKey_W)) pan(0, -0.25f);
+        if (ImGui::IsKeyPressed(ImGuiKey_S)) pan(0, 0.25f);
+        if (ImGui::IsKeyPressed(ImGuiKey_A)) pan(-0.25f, 0);
+        if (ImGui::IsKeyPressed(ImGuiKey_D)) pan(0.25f, 0);
+        if (ImGui::IsKeyPressed(ImGuiKey_Q)) v.zoom = std::max(map::kMinZoom, v.zoom - 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_E)) v.zoom = std::min(map::kMaxZoom, v.zoom + 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) selIcao_ = 0;
+        if (ImGui::IsKeyPressed(ImGuiKey_B)) { dimMap_ = !dimMap_; dirty_ = true; }
+    }
+
+    // ---------------------------------------------------------------- history: replay and heatmap
+    void historyTab(float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        static const int hours[] = {1, 3, 8, 24, 72, 168};
+        static const char* const rangeNames[] = {"letzte Stunde", "letzte 3 Stunden", "letzte 8 Stunden", "letzte 24 Stunden", "letzte 3 Tage", "letzte 7 Tage"};
+        if (!histViewSet_) {   // the history map starts where the live map is (or at the own position)
+            histView_ = view_;
+            if (tel_.refValid) { histView_.lat = tel_.refLat; histView_.lon = tel_.refLon; }
+            histViewSet_ = true;
+        }
+        if (!adsbx::hist::on()) hint("Der Verlauf wird nicht aufgezeichnet (Einstellungen unten).");
+        ImGui::SetNextItemWidth(170 * dpi);
+        bool reload = ImGui::Combo("##hrange", &histRange_, rangeNames, 6);
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Wiedergabe", histMode_ == 0)) histMode_ = 0;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Heatmap", histMode_ == 1)) { histMode_ = 1; heatKey_.clear(); }
+        ImGui::SameLine();
+        reload |= ImGui::SmallButton("neu laden");
+        if (!histLoaded_ && !histLoading_.load()) reload = true;
+        if (reload && !histLoading_.exchange(true)) {
+            if (histThread_.joinable()) histThread_.join();
+            const uint32_t to = (uint32_t)std::time(nullptr), from = to - hours[std::clamp(histRange_, 0, 5)] * 3600u;
+            histThread_ = std::thread([this, from, to] {
+                auto recs = adsbx::hist::load(from, to);
+                std::unordered_map<uint32_t, std::vector<int>> by;
+                for (int i = 0; i < (int)recs.size(); i++) by[recs[(size_t)i].icao].push_back(i);
+                std::lock_guard<std::mutex> lk(histMu_);
+                hrec_ = std::move(recs); hby_ = std::move(by); hFrom_ = from; hTo_ = to; playT_ = to; histLoaded_ = true; heatKey_.clear();   // at first the newest moment
+                histLoading_.store(false);
+            });
+        }
+        std::lock_guard<std::mutex> hl(histMu_);
+        ImGui::SameLine();
+        const double mb = adsbx::hist::bytesOnDisk() / 1048576.0;
+        ImGui::TextColored(col::v(col::dim), histLoading_.load() ? "lädt …" : "%zu Positionen, %zu Flugzeuge  ·  %.1f MB auf der Platte", hrec_.size(), hby_.size(), mb);
+        if (histMode_ == 0) {
+            // the time line
+            if (ImGui::Button(playing_ ? "Pause" : "Abspielen")) { playing_ = !playing_; if (playing_ && playT_ >= hTo_) playT_ = hFrom_; }
+            ImGui::SameLine();
+            static const int speeds[] = {10, 60, 300, 1200};
+            static const char* const speedNames[] = {"10×", "60×", "300×", "1200×"};
+            ImGui::SetNextItemWidth(80 * dpi);
+            ImGui::Combo("##spd", &speedIdx_, speedNames, 4);
+            ImGui::SameLine();
+            const std::time_t tt = (std::time_t)playT_;
+            char tb[32];
+            std::strftime(tb, sizeof tb, "%d.%m. %H:%M:%S", std::localtime(&tt));
+            ImGui::SetNextItemWidth(-1);
+            float f = hTo_ > hFrom_ ? (float)((playT_ - hFrom_) / (hTo_ - hFrom_)) : 0.f;
+            if (ImGui::SliderFloat("##time", &f, 0.f, 1.f, tb)) playT_ = hFrom_ + f * (hTo_ - hFrom_);
+            if (playing_) { playT_ += ImGui::GetIO().DeltaTime * speeds[std::clamp(speedIdx_, 0, 3)]; if (playT_ >= hTo_) { playT_ = hTo_; playing_ = false; } }
+        }
+        const map::Result r = map::begin("##histmap", histView_, ImVec2(ImGui::GetContentRegionAvail().x, std::max(120.f, ImGui::GetContentRegionAvail().y)));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const map::Proj& P = r.proj;
+        mapKeys(r, histView_);
+        dl->AddRectFilled(P.p0, ImVec2(P.p0.x + P.size.x, P.p0.y + P.size.y), col::rgb(0, 0, 0, histMode_ == 1 ? 120 : (dimMap_ ? 110 : 0)));
+        if (tel_.refValid) dl->AddCircleFilled(P(tel_.refLat, tel_.refLon), 4.5f * dpi, col::rgb(46, 190, 160));
+        if (histMode_ == 1) {
+            // heatmap: positions counted in cells of 5 px, kept while the view stays
+            const float cell = 5 * dpi;
+            const int cw = std::max(1, (int)(P.size.x / cell)), ch = std::max(1, (int)(P.size.y / cell));
+            char key[96];
+            std::snprintf(key, sizeof key, "%.5f|%.5f|%d|%d|%d|%zu", histView_.lat, histView_.lon, histView_.zoom, cw, ch, hrec_.size());
+            if (heatKey_ != key) {
+                heatKey_ = key;
+                heat_.assign((size_t)cw * ch, 0);
+                heatMax_ = 1;
+                for (const auto& rc : hrec_) {
+                    const ImVec2 q = P(rc.lat, rc.lon);
+                    const int x = (int)((q.x - P.p0.x) / cell), y = (int)((q.y - P.p0.y) / cell);
+                    if (x < 0 || y < 0 || x >= cw || y >= ch) continue;
+                    int& n = heat_[(size_t)y * cw + x];
+                    heatMax_ = std::max(heatMax_, ++n);
+                }
+            }
+            const float lm = std::log((float)heatMax_ + 1);
+            for (int y = 0; y < ch; y++)
+                for (int x = 0; x < cw; x++) {
+                    const int n = heat_[(size_t)y * cw + x];
+                    if (!n) continue;
+                    const float t = std::log((float)n + 1) / lm;   // blue - cyan - yellow - red
+                    const ImU32 c = t < 0.33f ? col::rgb(40, (int)(120 + 300 * t), 255, (int)(110 + 200 * t)) : t < 0.66f ? col::rgb((int)(40 + 600 * (t - 0.33f)), 230, (int)(255 - 700 * (t - 0.33f)), 200)
+                                                                                    : col::rgb(255, (int)(230 - 560 * (t - 0.66f)), 30, 230);
+                    dl->AddRectFilled(ImVec2(P.p0.x + x * cell, P.p0.y + y * cell), ImVec2(P.p0.x + (x + 1) * cell, P.p0.y + (y + 1) * cell), c);
+                }
+            const char* ht = "Heatmap: wo wie oft eine Position empfangen wurde (blau selten, rot oft)";
+            const ImVec2 hs = ImGui::CalcTextSize(ht);
+            dl->AddRectFilled(ImVec2(P.p0.x + 6 * dpi, P.p0.y + 5 * dpi), ImVec2(P.p0.x + 14 * dpi + hs.x, P.p0.y + 11 * dpi + hs.y), col::rgb(17, 18, 21, 210), 4 * dpi);
+            dl->AddText(ImVec2(P.p0.x + 10 * dpi, P.p0.y + 8 * dpi), col::text, ht);
+        } else {
+            // replay: each aircraft where it was at playT_, with the last 10 minutes as a trail
+            int shown = 0;
+            for (const auto& [icao, idx] : hby_) {
+                auto it = std::upper_bound(idx.begin(), idx.end(), playT_, [&](double t, int i) { return t < hrec_[(size_t)i].t; });
+                if (it == idx.begin()) continue;
+                const int li = *(it - 1);
+                const adsbx::HistRec& L = hrec_[(size_t)li];
+                if (playT_ - L.t > 90) continue;
+                const bool ground = L.alt == adsbx::kHistGround, hasAlt = L.alt > adsbx::kHistGround;
+                ImVec2 prev;
+                bool havePrev = false;
+                float hdg = 0;
+                bool hasHdg = false;
+                for (auto j = it; j != idx.begin();) {
+                    --j;
+                    const adsbx::HistRec& q = hrec_[(size_t)*j];
+                    if (playT_ - q.t > 600) break;
+                    const ImVec2 pq = P(q.lat, q.lon);
+                    if (havePrev) dl->AddLine(pq, prev, altColour(q.alt > adsbx::kHistGround, q.alt, q.alt == adsbx::kHistGround, 170), 1.6f * dpi);
+                    else if (j != idx.begin()) {
+                        const adsbx::HistRec& q0 = hrec_[(size_t)*(j - 1)];
+                        hdg = (float)(std::atan2((q.lon - q0.lon) * std::cos(q.lat * 0.0174533), q.lat - q0.lat) * 57.29578);
+                        hasHdg = true;
+                    }
+                    prev = pq; havePrev = true;
+                }
+                const ImVec2 c = P(L.lat, L.lon);
+                if (!P.inside(c, 20)) continue;
+                const adsbx::DbInfo* d = info(icao);
+                adsbx::drawSymbol(dl, c, hdg, hasHdg, adsbx::kindOf("", d ? d->type : std::string()), altColour(hasAlt, L.alt, ground), col::rgb(12, 14, 18, 220), dpi);
+                shown++;
+            }
+            char t[64];
+            std::snprintf(t, sizeof t, "%d Flugzeuge zu dieser Zeit", shown);
+            dl->AddText(ImVec2(P.p0.x + 10 * dpi, P.p0.y + 8 * dpi), col::text, t);
+            adsbx::altLegend(dl, ImVec2(P.p0.x + 14 * dpi, P.p0.y + P.size.y - 52 * dpi), std::min(320 * dpi, P.size.x - 80 * dpi));
+        }
+        map::end(r);
+        (void)h;
     }
 
     // ---------------------------------------------------------------- weather
@@ -708,7 +1032,17 @@ public:
         ImGui::SameLine();
         if (ImGui::SmallButton("×")) { selIcao_ = 0; return; }
         const auto ctry = dect2::adsbCountry(icao);
-        const std::string reg = dect2::adsbAlgorithmicRegistration(icao);
+        const adsbx::DbInfo* d = info(a.icao);
+        const std::string reg = d && !d->reg.empty() ? d->reg : dect2::adsbAlgorithmicRegistration(icao);
+        const bool mil = adsbx::isMilitary(a.icao, d);
+        if (d && !d->desc.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextWrapped("%s%s", d->desc.c_str(), d->year.empty() ? "" : (", Baujahr " + d->year).c_str()); ImGui::PopStyleColor(); }
+        if (mil || (d && (d->pia || d->ladd || d->interesting))) {
+            std::string m = mil ? "Militär" : "";
+            if (d && d->pia) m += std::string(m.empty() ? "" : " · ") + "PIA (Adresse verschleiert)";
+            if (d && d->ladd) m += std::string(m.empty() ? "" : " · ") + "LADD (Halter will nicht angezeigt werden)";
+            if (d && d->interesting && !mil) m += std::string(m.empty() ? "" : " · ") + "besonderes Flugzeug";
+            ImGui::TextColored(col::v(col::rgb(240, 150, 130)), "%s", m.c_str());
+        }
         auto row = [](const char* k, const std::string& v, ImU32 c = 0) {
             if (v.empty()) return;
             ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(k); ImGui::PopStyleColor();
@@ -720,8 +1054,16 @@ public:
         char b[128];
         auto f = [&](const char* fmt, auto... x) { std::snprintf(b, sizeof b, fmt, x...); return std::string(b); };
         row("Adresse", f("%06X%s", icao, a.icao > 0xFFFFFF ? " (anonym)" : a.tisb ? " (TIS-B / ADS-R)" : ""));
-        row("Land", countryDe(ctry.iso, ctry.name));
-        row("Kennzeichen", reg.empty() ? std::string() : reg + " (aus der Adresse)");
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted("Land"); ImGui::PopStyleColor();
+            ImGui::SameLine(125 * ImGui::GetStyle().FontScaleDpi);
+            const std::string cn = countryDe(ctry.iso, ctry.name);
+            if (adsbx::hasFlag(ctry.iso)) { adsbx::flagItem(ctry.iso, cn, ImGui::GetTextLineHeight() * 0.85f); ImGui::SameLine(); }
+            ImGui::TextUnformatted(cn.c_str());
+        }
+        row("Kennzeichen", reg.empty() ? std::string() : reg + (d && !d->reg.empty() ? "" : " (aus der Adresse)"));
+        if (d && !d->type.empty()) row("Typ", d->type + "  ·  " + adsbx::kindDe(adsbx::kindOf(a.category, d->type)));
+        if (d && !d->owner.empty()) row("Betreiber", d->owner);
         if (!a.category.empty()) row("Klasse", std::string(categoryDe(a.category)).empty() ? a.category : a.category + " · " + categoryDe(a.category));
         if (a.hasSquawk) row("Squawk", f("%04d%s", a.squawk, squawkDe(a.squawk) ? "  Notfall!" : ""), squawkDe(a.squawk) ? col::warn : 0);
         if (a.emergency) row("Notfall", emergencyDe(a.emergency), col::warn);
@@ -790,6 +1132,21 @@ public:
         bool on = map::online();
         if (ui::toggle("##online", &on)) { map::setOnline(on); online_ = on; ch = true; }
         ImGui::SameLine(); ui::help("Lädt Kartenkacheln von OpenStreetMap und speichert sie auf dem Rechner. Der Kartenserver sieht nur, welchen Ausschnitt du ansiehst – nicht, was empfangen wird. Aus: nur schon gespeicherte Kacheln und ein grober Weltumriss.");
+        ui::label("Flugzeug-Datenbank");
+        ImGui::BeginDisabled(adsbx::db::busy());
+        if (ImGui::Button(adsbx::db::count() ? "aktualisieren" : "laden (≈ 9 MB)")) adsbx::db::downloadAsync();
+        ImGui::EndDisabled();
+        ImGui::SameLine(); ui::help("Kennzeichen, Typ, Typname, Betreiber und Militär-Kennung zur Adresse: die Datenbank von tar1090 (Mictronics), "
+                                    "einmal von GitHub geladen und auf diesem Rechner gespeichert. Danach geht alles ohne Internet.");
+        ImGui::PushStyleColor(ImGuiCol_Text, col::dim);
+        ImGui::TextWrapped("%s", adsbx::db::state().c_str());
+        ImGui::PopStyleColor();
+        ui::label("Verlauf aufzeichnen");
+        bool hon = adsbx::hist::on();
+        if (ui::toggle("##hist", &hon)) { adsbx::hist::setOn(hon); histOn_ = hon; ch = true; }
+        ImGui::SameLine(); ui::help("Jede bestätigte Position wird mitgeschrieben (je Flugzeug höchstens alle 10 s), eine Datei pro Tag im Ordner ADS-B-Verlauf. "
+                                    "Damit gehen Wiedergabe und Heatmap im Reiter „Verlauf“. Etwa 5–10 MB pro Tag.");
+        if (dirty_) { dirty_ = false; ch = true; }
         hint("Stick auf 1090 MHz, Abtastrate 2,4 MS/s, Verstärkung eher hoch. Eine Antenne für 1090 MHz (ca. 6,9 cm Stab) bringt viel mehr Reichweite.");
     }
     std::string saveText() override {
@@ -823,9 +1180,18 @@ public:
         v.push_back(fieldBool("namen", labels_));
         v.push_back(fieldBool("reichweite_karte", coverage_));
         v.push_back(fieldInt("zoom", view_.zoom, map::kMinZoom, map::kMaxZoom));
+        v.push_back({"spalten", [this] { return std::to_string(cols_); }, [this](const std::string& x) { try { cols_ = (uint32_t)std::stoul(x); colsApplied_ = false; } catch (...) {} }});
+        v.push_back(fieldBool("karte_dunkel", dimMap_));
+        v.push_back(fieldBool("nur_militaer", onlyMil_));
+        v.push_back(fieldBool("nur_position", onlyPos_));
+        v.push_back(fieldInt("hoehe_von", altMin_, 0, 50000));
+        v.push_back(fieldInt("hoehe_bis", altMax_, 0, 50000));
+        v.push_back(fieldBool("verlauf", histOn_));
+        v.push_back(fieldInt("verlauf_ansicht", histMode_, 0, 1));
+        v.push_back(fieldInt("verlauf_zeitraum", histRange_, 0, 5));
         return v;
     }
-    void applySettings() override { refReq_.store(true); map::setOnline(online_); mapCentred_ = false; }
+    void applySettings() override { refReq_.store(true); map::setOnline(online_); mapCentred_ = false; adsbx::hist::setOn(histOn_); }
     std::string testText() {
         std::lock_guard<std::mutex> lk(mu_);
         std::string s;
@@ -846,6 +1212,27 @@ private:
     int tabReq_ = -1, tabReqFrame_ = 0;
     map::View view_;
     std::mutex baseMu_;
+    // paket 9b (tar1090)
+    std::unordered_map<uint32_t, adsbx::DbInfo> dbCache_;
+    int dbCount_ = -1;
+    char search_[48] = {};
+    int altMin_ = 0, altMax_ = 50000;
+    bool onlyMil_ = false, onlyPos_ = false, dimMap_ = false, histOn_ = true, dirty_ = false, colsApplied_ = false;
+    uint32_t cols_ = 0xFFFFFFFFu & ~((1u << CPos) | (1u << CDesc) | (1u << CTrack)) & ((1u << CCount) - 1);
+    // history
+    std::mutex histMu_;
+    std::thread histThread_;
+    std::atomic<bool> histLoading_{false};
+    bool histLoaded_ = false, playing_ = false, histViewSet_ = false;
+    std::vector<adsbx::HistRec> hrec_;
+    std::unordered_map<uint32_t, std::vector<int>> hby_;
+    uint32_t hFrom_ = 0, hTo_ = 0;
+    double playT_ = 0;
+    int histRange_ = 2, histMode_ = 0, speedIdx_ = 1;
+    map::View histView_;
+    std::string heatKey_;
+    std::vector<int> heat_;
+    int heatMax_ = 1;
 };
 
 // ================================================================ AIS

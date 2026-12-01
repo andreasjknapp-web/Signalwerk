@@ -110,6 +110,7 @@ include(cmake/embed.cmake)
 set(GEN ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GEN})
 filter_embed_fonts(${GEN})
+filter_embed_assets(${GEN})
 
 add_library(imgui STATIC
   third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp)
@@ -121,7 +122,7 @@ add_library(swapp STATIC
   app/core/rack.cpp app/core/sticks.cpp app/core/http.cpp app/core/rigctl.cpp app/core/chain.cpp app/core/devices.cpp app/core/miniaudio_impl.c app/core/audio_decode.cpp
   ${SW_MODULES}
   app/ui/widgets.cpp app/ui/rack_ui.cpp app/ui/texture_pool.cpp app/ui/map_view.cpp app/ui/stick_ui.cpp app/ui/signal_path.cpp
-  ${GEN}/fonts_embedded.cpp)
+  ${GEN}/fonts_embedded.cpp ${GEN}/assets_embedded.cpp)
 target_include_directories(swapp PUBLIC app ${GEN} third_party/miniaudio)
 target_include_directories(swapp PRIVATE third_party/stb)
 target_link_libraries(swapp PUBLIC swdec swdsp imgui rtlsdr wdsp)

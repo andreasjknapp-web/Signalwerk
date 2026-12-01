@@ -299,3 +299,10 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 - rigctl-Server: Protokoll wie SDRangels `rigctlserver`, ergänzt um `\dump_state` (in der Form von gqrx), `\chk_vfo`, VFO, PTT und Split,
   damit WSJT-X und fldigi sich ohne Fehlermeldung verbinden.
 - Frequenz-Scanner: Ablauf nach SDRangels „Frequency Scanner“ (Kanäle im Band gleichzeitig messen, sonst Band weiterschieben), eigene Umsetzung.
+
+## Paket 9b: ADS-B nach dem Vorbild von tar1090
+
+- Höhenfarben: die Skala aus tar1090s `config.js` (Farbton und Helligkeit je Höhe), nachgerechnet in `app/modules/adsb_extra.cpp`.
+- Militär-Adressbereiche: die Liste aus tar1090-db (`ranges.json`); Datenbank-Format und dbFlags (Militär, interessant, PIA, LADD) wie readsb.
+- Die Datenbank selbst (tar1090-db, Mictronics) wird nicht mitgeliefert, sondern auf Knopfdruck geladen.
+- Flaggen: flag-icons (MIT) als Atlas `app/assets/flags.png`, erzeugt mit `tools/make_flags.cpp`.
