@@ -426,9 +426,27 @@ public:
         ImGui::SameLine();
         if (ImGui::SmallButton("ganzes Band")) { zoom_ = 1; pan_ = 0; ch = true; }
     }
+    bool hasStage() const override { return true; }
+    bool drawStage(float w, float h) override {
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        const float hs = std::max(80.f, h * 0.42f);
+        spectrum(ImGui::GetWindowDrawList(), a, ImVec2(a.x + w, a.y + hs), true, "##sps");
+        const ImVec2 a2(a.x, a.y + hs + 4);
+        waterfall(ImGui::GetWindowDrawList(), a2, ImVec2(a.x + w, a.y + h), true, "##wfs");
+        if (changed_) { changed_ = false; return true; }
+        return false;
+    }
     bool drawSettings() override {
         const float dpi = ImGui::GetStyle().FontScaleDpi;
         bool ch = false;
+        if (onStage) {
+            ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
+            ImGui::TextWrapped("Klick: Empfänger dahinter abstimmen  ·  Doppelklick: SDR dorthin  ·  Mausrad: zoomen  ·  rechte Maustaste ziehen: verschieben");
+            ImGui::PopStyleColor();
+            settings(ch);
+            if (changed_) { changed_ = false; ch = true; }
+            return ch;
+        }
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const float w = ImGui::GetContentRegionAvail().x, h = 170 * dpi, h2 = 150 * dpi;
         spectrum(ImGui::GetWindowDrawList(), a, ImVec2(a.x + w, a.y + h), true, "##spi");

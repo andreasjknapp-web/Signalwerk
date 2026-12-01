@@ -8,6 +8,7 @@ namespace sw {
 namespace col {
 constexpr ImU32 rgb(int r, int g, int b, int a = 255) { return IM_COL32(r, g, b, a); }
 extern const ImU32 bg, panel, card, cardHi, border, text, dim, faint, accent, accentDim, pre, good, warn, bad;
+extern const ImU32 sigIq, sigAudio, sigDecoder, sigOut, sigTool;   // the kinds of signal (stage 9)
 ImVec4 v(ImU32 c);
 }  // namespace col
 

@@ -19,7 +19,7 @@ static int fails = 0;
 
 struct Ui {
     Rack rack;
-    AppSettings s;
+    AppSettings s = [] { AppSettings a; a.view = 1; return a; }();   // this test drives the rack view (boxes and cables)
     RackUi ui{rack, s};
     void frame(float x, float y, bool down, int button = 0) {
         ImGuiIO& io = ImGui::GetIO();

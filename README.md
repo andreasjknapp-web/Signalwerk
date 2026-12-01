@@ -1,9 +1,11 @@
 # Signalwerk
 
-Ein Funk-Baukasten für Windows: Bausteine (Module) aus [OnAir](https://github.com/adswill/OnAir) werden in einem „Rack“ eingesetzt
-und mit der Maus verkabelt – zum Beispiel KW-Radio → Klangbereinigung → Filterkette → Lautsprecher.
+Ein Funk-Baukasten für Windows: Bausteine (Module) aus [OnAir](https://github.com/adswill/OnAir) werden zu einem Signalweg
+zusammengesetzt – zum Beispiel KW-Radio → Klangbereinigung → Filterkette → Lautsprecher, oder SDR → Spektrum → Empfänger → Lautsprecher.
 
-**Stand: Stufe 4** – Rack mit Filtern, Audio-Werkzeugen, RTL-SDR-Empfang, 22 IQ-Messgeräten und Störungssuchern, Spektrum-Analysator, Signal-Werkbank und IQ-Aufnahme. MIDI und Decoder folgen (siehe Strategiepapier).
+**Stand: Stufe 9** – Oberfläche „Bühne + Signalweg“; Filter, Audio-Werkzeuge, SDR-Modul (Stick, KiwiSDR, rtl_tcp, SpyServer),
+Decoder für Kurzwelle und RTL-SDR, 24 IQ-Messgeräte und Störungssucher, WDSP-Rauschminderung, Frequenz-Scanner, rigctl-Server.
+MIDI folgt (siehe Strategiepapier).
 
 ## Module
 
@@ -116,8 +118,8 @@ Filter und Messgeräte stammen aus OnAir, mit Fehlerbehebungen (siehe [CHANGES.m
 1. Auf GitHub unter **Releases** → „Signalwerk – aktueller Stand“ die Datei `Signalwerk-Windows.zip` herunterladen.
 2. Entpacken und `Signalwerk.exe` starten (keine Installation). Bei „Der Computer wurde durch Windows geschützt“: „Weitere Informationen“ → „Trotzdem ausführen“ (das Programm ist nicht signiert).
 3. Beim ersten Start ist die Standardkette geladen: Audioeingang → Klangbereinigung → Filterkette → Lautsprecher, dazu ein Spektrum.
-4. Auf **Audioeingang** klicken und rechts den Eingang wählen (z. B. Line-In mit dem KW-Radio), auf **Lautsprecher** klicken und den Ausgang wählen.
-5. Oben rechts **Start**.
+4. Unten im Signalweg auf **Audioeingang** klicken und oben den Eingang wählen (z. B. Line-In mit dem KW-Radio), auf **Lautsprecher** klicken und den Ausgang wählen.
+5. Oben in der Mitte **Start**.
 
 ## RTL-SDR-Stick einrichten (einmalig)
 
@@ -128,22 +130,39 @@ Windows braucht für den Stick den WinUSB-Treiber; der RTL-SDR-Treiber selbst is
 3. In der Liste „Bulk-In, Interface (Interface 0)“ wählen (bei manchen Sticks „RTL2838UHIDIR“ oder „Blog V4“) – **nicht** ein anderes USB-Gerät.
 4. Rechts „WinUSB“ wählen und „Replace Driver“ (bzw. „Install Driver“) drücken.
 
-Danach in Signalwerk: „+ Modul“ → **RTL-SDR-Stick**, dahinter **Spektrum-Explorer**, **Allgemeiner Empfänger** und **Lautsprecher**,
-verkabeln, Start. Im Explorer auf einen Sender klicken – der Empfänger springt hin. Kurzwelle: V4 einfach die Frequenz eingeben;
+Danach in Signalwerk: links **Quellen** → **RTL-SDR-Stick**, dann mit „+“ **Spektrum-Explorer**, **Allgemeiner Empfänger** und
+**Lautsprecher** anhängen, Start. Im Explorer auf einen Sender klicken – der Empfänger springt hin. Kurzwelle: V4 einfach die Frequenz eingeben;
 V3 und NESDR v5 schalten unter 24 MHz von selbst auf Direktabtastung (Q-Zweig).
 
 Hat ein anderes SDR-Programm den Stick offen, kann Signalwerk ihn nicht öffnen – das andere Programm vorher schließen.
 
 ## Bedienung
 
-- **Module hinzufügen:** oben „+ Modul“, dann die Gruppe (Quellen, Signalbearbeitung, Werkzeuge, Messgeräte, Störungssuche, Ziele).
+Signalwerk hat zwei Ansichten (oben umschaltbar): **Signalweg** (Standard) und **Rack** (Experten).
+
+**Signalweg – „Bühne + Signalweg“**
+- **Unten der Signalweg:** die Module als Karten in einer Reihe; die Reihenfolge ist die Verbindung. Ein Zweig (z. B. SDR → ADS-B neben
+  SDR → Empfänger) steht als eigene Reihe darunter. Jede Karte zeigt den wichtigsten Wert groß, darunter den Zustand und den Pegel;
+  der Schalter umgeht das Modul.
+- **Oben die Bühne:** das angeklickte Modul groß – Spektrum und Wasserfall, Decoder-Text, Karte –, daneben seine Einstellungen. Bei
+  Empfänger und SDR steht die Frequenz in großen Ziffern: **Mausrad auf einer Ziffer** (oder Klick oben/unten) stimmt in dieser Stelle ab.
+- **Links die Bibliothek:** Quellen, Bearbeiten, Werkzeuge, Messen, Decoder, Ziele. Ein Modul daraus kommt hinter das angeklickte; eine
+  Quelle beginnt eine neue Reihe.
+- **„+“ am Ende einer Reihe:** ein Modul anhängen.
+- **Rechtsklick auf eine Karte:** danach einfügen, nach links/rechts verschieben, umgehen, umbenennen, entfernen. Beim Entfernen
+  (auch Entf-Taste) schließt sich die Kette wieder.
+- Ein Modul ohne passenden Ausgang (z. B. ein zweiter Lautsprecher) wird zum Zweig; eines mit anderer Signalart (Ton hinter IQ) steht
+  allein und meldet das.
+
+**Rack – frei verkabeln**
+- **Module hinzufügen:** oben „+ Modul“, dann die Gruppe.
 - **Verbinden:** vom Ausgang (rechts am Modul) zum Eingang (links am nächsten Modul) ziehen. Ein Ausgang kann mehrere Eingänge speisen.
 - **Kabel lösen:** den Eingang anklicken – das Kabel hängt dann an der Maus und kann woanders eingesteckt werden.
 - **Einstellungen:** Modul anklicken, rechts erscheinen seine Regler.
-- **Umgehen:** der Schalter oben rechts im Modul lässt den Ton unverändert durch (zum Vergleichen).
-- **Rechtsklick auf den Modulkopf:** umbenennen, umgehen, entfernen. Entfernen geht auch mit der Entf-Taste.
-- **Ansicht verschieben:** Hintergrund ziehen.
-- **Ketten:** unter „Kette“ speichern, laden, löschen. Die aktuelle Verkabelung wird außerdem automatisch gesichert.
+- **Rechtsklick auf den Modulkopf:** umbenennen, umgehen, entfernen. **Ansicht verschieben:** Hintergrund ziehen.
+
+Beide Ansichten zeigen dieselbe Kette. **Ketten:** oben auf den Namen der Kette klicken – speichern, laden, löschen. Die aktuelle
+Verkabelung wird außerdem automatisch gesichert.
 
 Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
 
@@ -165,9 +184,9 @@ GitHub Actions baut bei jeder Änderung unter Windows und Linux und veröffentli
 
 - `lib/` – Signalverarbeitung aus OnAir (Filter, AM-Prozessor, IQ-Bausteine; Messgeräte in `lib/src/x40`)
 - `third_party/rtl-sdr-blog`, `third_party/libusb` – RTL-SDR-Blog-Treiber und libusb, fest eingebaut
-- `app/core/` – Rack (Module, Kabel, Verarbeitungs-Thread, Ketten-Dateien), Audiogeräte
+- `app/core/` – Rack (Module, Kabel, Verarbeitungs-Thread, Ketten-Dateien), Audiogeräte; `chain.cpp`: die Kette als Signalweg (Reihen, Einfügen, Entfernen)
 - `app/modules/` – die Module; `registry.cpp` listet sie
-- `app/ui/` – Oberfläche (Dear ImGui): Arbeitsfläche, Inspektor, Bedienelemente
+- `app/ui/` – Oberfläche (Dear ImGui): `signal_path.cpp` Bühne und Signalweg, `rack_ui.cpp` Kopfleiste, Rack und Inspektor, Bedienelemente
 - `tools/preview.cpp` – zeichnet die Oberfläche ohne Bildschirm als PNG
 - `tests/` – Tests der Filter, des Racks, der Werkzeuge, des Empfängers und der IQ-Messgeräte
 

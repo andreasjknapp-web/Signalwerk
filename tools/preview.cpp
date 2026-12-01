@@ -123,6 +123,7 @@ int main(int argc, char** argv) {
     sw::Rack rack;
     sw::AppSettings s;
     s.chainName = "KW-Radio";
+    if (const char* v = std::getenv("SW_VIEW")) s.view = std::string(v) == "rack" ? 1 : 0;   // stage 9: signal path (default) or rack
     sw::RackUi ui(rack, s);
     // the test signal instead of the audio input (no sound devices here)
     sw::Module* in = nullptr;
@@ -333,7 +334,7 @@ int main(int argc, char** argv) {
         sw::rtlDecoderSync(ad);
         const int tab = argc > 6 ? std::atoi(argv[6]) : 1;
         sw::adsbTestSelect(ad, tab == 4 ? 0x484C51 : 0x3C6586, 8, tab);
-        for (auto& f : ad->fields()) if (f.key == "grosses_fenster") f.set("1");
+        if (s.view == 1) for (auto& f : ad->fields()) if (f.key == "grosses_fenster") f.set("1");   // the signal path shows it on the stage
     }
     for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     for (int i = 0; i < (argc > 5 && std::string(argv[5]) == "iqmeter" ? 1500 : 400); i++) rack.processBlock();   // seconds of signal

@@ -100,12 +100,21 @@ public:
     virtual void clearAll() = 0;
     virtual const char* fileTag() const = 0;
 
+    bool hasStage() const override { return true; }
+    bool drawStage(float w, float h) override {
+        ImGui::BeginChild("##stageview", ImVec2(w, h), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+        view(h - 4);
+        ImGui::EndChild();
+        return false;
+    }
     bool drawSettings() override {
         const float dpi = ImGui::GetStyle().FontScaleDpi;
         bool ch = false;
-        view(260 * dpi);
-        if (ImGui::Button(big_ ? "Fenster schließen" : "Großes Fenster")) { big_ = !big_; ch = true; }
-        ImGui::SameLine();
+        if (!onStage) {   // on the stage the view stands large beside the settings
+            view(260 * dpi);
+            if (ImGui::Button(big_ ? "Fenster schließen" : "Großes Fenster")) { big_ = !big_; ch = true; }
+            ImGui::SameLine();
+        }
         if (ImGui::Button("Speichern")) saved_ = saveDecoderText(saveText(), fileTag(), saveExt());
         ImGui::SameLine();
         if (ImGui::Button("Leeren")) clearAll();

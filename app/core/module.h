@@ -85,6 +85,11 @@ public:
     virtual std::string status() const { return {}; }
     // free windows of the module (UI thread, every frame, also when the module is not selected), e.g. a large spectrum
     virtual void drawWindows() {}
+    // stage 9: the big view on the stage of the signal-path window (spectrum, map ...); the settings go beside it.
+    // onStage is set while drawSettings() runs there, so a module can leave out its small preview.
+    virtual bool hasStage() const { return false; }
+    virtual bool drawStage(float w, float h) { (void)w; (void)h; return false; }
+    bool onStage = false;
     // optional picture inside the box on the canvas (UI thread): height in pixels at 96 dpi, and the drawing (an ImDrawList*)
     virtual float boxViewHeight() const { return 0.f; }
     virtual void drawBox(void* drawList, float x0, float y0, float x1, float y1) { (void)drawList; (void)x0; (void)y0; (void)x1; (void)y1; }

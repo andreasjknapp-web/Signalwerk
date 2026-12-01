@@ -2,6 +2,8 @@
 // Signalwerk: the main window: top bar, the canvas with module boxes and cables, and the inspector with the selected module's settings.
 #pragma once
 #include "core/rack.h"
+#include "core/chain.h"
+#include "core/rigctl.h"
 #include "widgets.h"
 #include <map>
 #include <string>
@@ -17,6 +19,7 @@ struct AppSettings {
     int rigPort = 4532, rigTarget = 0;    // rigTarget: the module id (0 = the first receiver)   // start with the standard chain ("Werkseinstellungen"), not the last one
     std::string chainName = "Meine Kette";
     int winW = 1440, winH = 900;
+    int view = 0;                          // 0: signal path (stage 9), 1: rack with cables
 };
 
 std::string appDataDir();                       // %APPDATA%\Signalwerk or ~/.config/signalwerk
@@ -44,6 +47,19 @@ private:
     void inspector(float w, float h);
     void addMenu();
     void notify(const std::string& m);
+    // stage 9: the signal-path view (signal_path.cpp)
+    void signalView(float w, float h);
+    void rail(float h);
+    void stage(float w, float h);
+    void lanesArea(float w, float h);
+    void libraryList(const std::vector<std::string>& cats, int anchor);
+    void libraryMenu(int anchor);
+    void freqDisplay(RigTarget* t, ImDrawList* dl, ImVec2 at, float size);
+    ImU32 sigColour(Module* m) const;
+    std::vector<Lane> lanes_;
+    int addAnchor_ = 0, menuId_ = 0, pendingRemove_ = 0;
+    float freqRight_ = 0;
+    double runStart_ = -1;
 
     Rack& rack_;
     AppSettings& s_;

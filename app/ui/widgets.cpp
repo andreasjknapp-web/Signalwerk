@@ -8,9 +8,11 @@
 namespace sw {
 
 namespace col {
-const ImU32 bg = rgb(15, 17, 21), panel = rgb(22, 25, 31), card = rgb(27, 31, 38), cardHi = rgb(33, 38, 47), border = rgb(44, 50, 61);
-const ImU32 text = rgb(226, 230, 237), dim = rgb(139, 148, 163), faint = rgb(88, 96, 110);
-const ImU32 accent = rgb(56, 189, 172), accentDim = rgb(56, 189, 172, 70), pre = rgb(120, 130, 148), good = rgb(76, 201, 120), warn = rgb(240, 180, 60), bad = rgb(235, 87, 87);
+// stage 9: a calm neutral grey; colour only says what kind of signal it is (see sig*)
+const ImU32 bg = rgb(17, 18, 21), panel = rgb(24, 25, 29), card = rgb(30, 32, 36), cardHi = rgb(37, 39, 45), border = rgb(45, 47, 53);
+const ImU32 text = rgb(236, 237, 240), dim = rgb(142, 146, 155), faint = rgb(92, 96, 104);
+const ImU32 sigIq = rgb(140, 126, 255), sigAudio = rgb(45, 212, 191), sigDecoder = rgb(250, 204, 21), sigOut = rgb(251, 146, 60), sigTool = rgb(160, 166, 178);
+const ImU32 accent = rgb(45, 212, 191), accentDim = rgb(45, 212, 191, 70), pre = rgb(120, 130, 148), good = rgb(76, 201, 120), warn = rgb(240, 180, 60), bad = rgb(235, 87, 87);
 ImVec4 v(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 }  // namespace col
 
@@ -38,13 +40,13 @@ UiFonts setupUi(float dpi) {
     c[ImGuiCol_Text] = col::v(col::text); c[ImGuiCol_TextDisabled] = col::v(col::faint);
     c[ImGuiCol_WindowBg] = col::v(col::bg); c[ImGuiCol_ChildBg] = col::v(col::card); c[ImGuiCol_PopupBg] = col::v(col::panel);
     c[ImGuiCol_Border] = col::v(col::border); c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg] = col::v(col::rgb(37, 42, 52)); c[ImGuiCol_FrameBgHovered] = col::v(col::rgb(45, 51, 63)); c[ImGuiCol_FrameBgActive] = col::v(col::rgb(52, 59, 73));
+    c[ImGuiCol_FrameBg] = col::v(col::rgb(40, 42, 48)); c[ImGuiCol_FrameBgHovered] = col::v(col::rgb(48, 50, 57)); c[ImGuiCol_FrameBgActive] = col::v(col::rgb(55, 58, 66));
     c[ImGuiCol_TitleBg] = col::v(col::panel); c[ImGuiCol_TitleBgActive] = col::v(col::panel);
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0); c[ImGuiCol_ScrollbarGrab] = col::v(col::border); c[ImGuiCol_ScrollbarGrabHovered] = col::v(col::faint);
-    c[ImGuiCol_SliderGrab] = col::v(col::accent); c[ImGuiCol_SliderGrabActive] = col::v(col::rgb(90, 215, 198));
+    c[ImGuiCol_SliderGrab] = col::v(col::accent); c[ImGuiCol_SliderGrabActive] = col::v(col::rgb(94, 234, 212));
     c[ImGuiCol_CheckMark] = col::v(col::accent);
-    c[ImGuiCol_Button] = col::v(col::rgb(40, 46, 57)); c[ImGuiCol_ButtonHovered] = col::v(col::rgb(50, 57, 70)); c[ImGuiCol_ButtonActive] = col::v(col::rgb(60, 68, 83));
-    c[ImGuiCol_Header] = col::v(col::rgb(40, 46, 57)); c[ImGuiCol_HeaderHovered] = col::v(col::rgb(50, 57, 70)); c[ImGuiCol_HeaderActive] = col::v(col::rgb(60, 68, 83));
+    c[ImGuiCol_Button] = col::v(col::rgb(42, 44, 50)); c[ImGuiCol_ButtonHovered] = col::v(col::rgb(52, 55, 62)); c[ImGuiCol_ButtonActive] = col::v(col::rgb(62, 65, 74));
+    c[ImGuiCol_Header] = col::v(col::rgb(42, 44, 50)); c[ImGuiCol_HeaderHovered] = col::v(col::rgb(52, 55, 62)); c[ImGuiCol_HeaderActive] = col::v(col::rgb(62, 65, 74));
     c[ImGuiCol_Separator] = col::v(col::border); c[ImGuiCol_Tab] = col::v(col::panel);
     st.ScaleAllSizes(dpi);
     st.FontScaleDpi = dpi;
@@ -67,7 +69,7 @@ bool toggle(const char* id, bool* v) {
     if (clicked) *v = !*v;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool hov = ImGui::IsItemHovered();
-    const ImU32 track = *v ? col::accent : (hov ? col::rgb(70, 78, 94) : col::rgb(56, 63, 77));
+    const ImU32 track = *v ? col::accent : (hov ? col::rgb(72, 75, 84) : col::rgb(58, 61, 69));
     dl->AddRectFilled(ImVec2(p.x, p.y + dy), ImVec2(p.x + w, p.y + dy + h), track, h * 0.5f);
     const float r = h * 0.5f - 2.5f, cx = *v ? p.x + w - h * 0.5f : p.x + h * 0.5f;
     dl->AddCircleFilled(ImVec2(cx, p.y + dy + h * 0.5f), r, col::rgb(245, 247, 250));

@@ -266,7 +266,7 @@ public:
     bool drawSettings() override {
         const float dpi = ImGui::GetStyle().FontScaleDpi;
         bool ch = false;
-        freqLine(true);
+        if (!onStage) freqLine(true);   // on the stage the frequency stands large above
         if (!inRange_.load()) {
             ImGui::PushStyleColor(ImGuiCol_Text, col::warn);
             ImGui::TextWrapped("Die Frequenz liegt außerhalb dessen, was die IQ-Quelle gerade liefert (Mitte %.4f MHz, Breite %.0f kHz).",

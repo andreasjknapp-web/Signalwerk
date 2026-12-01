@@ -141,14 +141,22 @@ public:
         plot(dl, ImVec2(x0, y0), ImVec2(x1, mid), false);
         waterfall(dl, ImVec2(x0, mid + 2.f), ImVec2(x1, y1));
     }
+    bool hasStage() const override { return true; }
+    bool drawStage(float w, float h) override {
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        if (!showWf_) { plot(ImGui::GetWindowDrawList(), a, ImVec2(a.x + w, a.y + h), true); return false; }
+        const float hs = h * 0.5f;
+        plot(ImGui::GetWindowDrawList(), a, ImVec2(a.x + w, a.y + hs), true);
+        waterfall(ImGui::GetWindowDrawList(), ImVec2(a.x, a.y + hs + 4), ImVec2(a.x + w, a.y + h));
+        return false;
+    }
     bool drawSettings() override {
         const float dpi = ImGui::GetStyle().FontScaleDpi;
         const ImVec2 a = ImGui::GetCursorScreenPos();
         const float w = ImGui::GetContentRegionAvail().x, h = 220 * dpi;
-        ImGui::Dummy(ImVec2(w, h));
-        plot(ImGui::GetWindowDrawList(), a, ImVec2(a.x + w, a.y + h), true);
         bool ch = false;
-        if (showWf_) {
+        if (!onStage) { ImGui::Dummy(ImVec2(w, h)); plot(ImGui::GetWindowDrawList(), a, ImVec2(a.x + w, a.y + h), true); }
+        if (showWf_ && !onStage) {
             const ImVec2 a2 = ImGui::GetCursorScreenPos();
             const float h2 = 200 * dpi;
             ImGui::Dummy(ImVec2(w, h2));

@@ -61,6 +61,7 @@ bool loadAppSettings(AppSettings& s) {
             else if (k == "rigctl_netz") s.rigAny = v == "1";
             else if (k == "rigctl_port") s.rigPort = std::clamp(std::stoi(v), 1, 65535);
             else if (k == "kette") s.chainName = v;
+            else if (k == "ansicht") s.view = v == "rack" ? 1 : 0;
             else if (k == "fenster_b") s.winW = std::clamp(std::stoi(v), 640, 8000);
             else if (k == "fenster_h") s.winH = std::clamp(std::stoi(v), 480, 8000);
         } catch (...) {}
@@ -71,7 +72,7 @@ bool saveAppSettings(const AppSettings& s) {
     std::ofstream out((fs::path(appDataDir()) / "signalwerk.ini").string(), std::ios::trunc);
     if (!out) return false;
     out << "# Signalwerk - Einstellungen\npuffer_ms = " << s.bufferMs << "\nautostart = " << (s.autoStart ? 1 : 0) << "\nstart_werkseinstellung = " << (s.startDefault ? 1 : 0) << "\nrigctl = " << (s.rigOn ? 1 : 0) << "\nrigctl_netz = " << (s.rigAny ? 1 : 0) << "\nrigctl_port = " << s.rigPort << "\nkette = " << s.chainName
-        << "\nfenster_b = " << s.winW << "\nfenster_h = " << s.winH << "\n";
+        << "\nfenster_b = " << s.winW << "\nfenster_h = " << s.winH << "\nansicht = " << (s.view == 1 ? "rack" : "signalweg") << "\n";
     return (bool)out;
 }
 std::vector<std::string> listChains() {
@@ -106,7 +107,7 @@ RackUi::RackUi(Rack& rack, AppSettings& settings) : rack_(rack), s_(settings) {
     } else if (!std::filesystem::exists(workPath()) || !rack_.load(workPath(), &err) || rack_.modules().empty()) rack_.makeDefaultChain();
     else if (!err.empty()) notify(err);
     const auto mods = rack_.modules();
-    if (!mods.empty()) selected = mods.front()->id;
+    if (!mods.empty() && s_.view == 1) selected = mods.front()->id;   // the signal path picks a module with a big view itself
     if (s_.rigOn) { std::string e; if (!rigctl::start(s_.rigPort, s_.rigAny, &e)) { rigErr_ = e; s_.rigOn = false; } }
 }
 
@@ -153,10 +154,13 @@ void RackUi::draw() {
     topBar();
     const float dpi = ImGui::GetStyle().FontScaleDpi;
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float inspW = std::clamp(avail.x * 0.30f, 360.f * dpi, 500.f * dpi);
-    canvas(avail.x - inspW, avail.y);
-    ImGui::SameLine(0, 0);
-    inspector(inspW, avail.y);
+    if (s_.view == 0) signalView(avail.x, avail.y);
+    else {
+        const float inspW = std::clamp(avail.x * 0.30f, 360.f * dpi, 500.f * dpi);
+        canvas(avail.x - inspW, avail.y);
+        ImGui::SameLine(0, 0);
+        inspector(inspW, avail.y);
+    }
     // notice
     if (ImGui::GetTime() - messageTime < 4.0 && !message.empty()) {
         const ImVec2 ts = ImGui::CalcTextSize(message.c_str());
@@ -172,31 +176,65 @@ void RackUi::draw() {
 
 void RackUi::topBar() {
     const float dpi = ImGui::GetStyle().FontScaleDpi;
-    const float h = 58.f * dpi;
+    const float h = 54.f * dpi;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos(), w = ImGui::GetContentRegionAvail();
-    dl->AddRectFilled(p, ImVec2(p.x + w.x, p.y + h), col::panel);
+    dl->AddRectFilled(p, ImVec2(p.x + w.x, p.y + h), col::bg);
     dl->AddLine(ImVec2(p.x, p.y + h - 1), ImVec2(p.x + w.x, p.y + h - 1), col::border);
-    // logo: three linked boxes
-    const float lx = p.x + 18 * dpi, ly = p.y + h * 0.5f;
-    dl->AddRectFilled(ImVec2(lx, ly - 15 * dpi), ImVec2(lx + 30 * dpi, ly + 15 * dpi), col::accentDim, 7 * dpi);
-    for (int i = 0; i < 3; i++) dl->AddRectFilled(ImVec2(lx + (4 + 8.5f * i) * dpi, ly - 3.5f * dpi), ImVec2(lx + (9.5f + 8.5f * i) * dpi, ly + 3.5f * dpi), col::accent, 1.5f * dpi);
-    ImGui::SetCursorScreenPos(ImVec2(lx + 42 * dpi, p.y + 9 * dpi));
-    ImGui::BeginGroup();
-    ImGui::PushFont(fonts().bold, ImGui::GetStyle().FontSizeBase * 1.3f); ImGui::TextUnformatted("Signalwerk"); ImGui::PopFont();
-    ImGui::PushStyleColor(ImGuiCol_Text, col::dim);
-    ImGui::Text("%s%s", s_.chainName.c_str(), rack_.changed.load() ? "  ·  nicht gespeichert" : "");
-    ImGui::PopStyleColor();
-    ImGui::EndGroup();
+    // the mark: a signal in a frame
+    const float lx = p.x + 20 * dpi, ly = p.y + h * 0.5f;
+    dl->AddRect(ImVec2(lx, ly - 12 * dpi), ImVec2(lx + 24 * dpi, ly + 12 * dpi), col::accent, 6 * dpi, 0, 2 * dpi);
+    const ImVec2 sig[4] = {ImVec2(lx + 5 * dpi, ly + 4 * dpi), ImVec2(lx + 10 * dpi, ly - 5 * dpi), ImVec2(lx + 15 * dpi, ly + 5 * dpi), ImVec2(lx + 19 * dpi, ly - 2 * dpi)};
+    dl->AddPolyline(sig, 4, col::accent, 0, 2 * dpi);
+    ImGui::PushFont(fonts().bold, ImGui::GetStyle().FontSizeBase * 1.12f);
+    const float th = ImGui::GetFontSize();
+    dl->AddText(ImVec2(lx + 36 * dpi, ly - th * 0.5f), col::text, "Signalwerk");
+    const float nameEnd = lx + 36 * dpi + ImGui::CalcTextSize("Signalwerk").x;
+    ImGui::PopFont();
 
     const float y = p.y + (h - ImGui::GetFrameHeight()) * 0.5f;
-    float x = p.x + 300 * dpi;
+    float x = nameEnd + 22 * dpi;
     ImGui::SetCursorScreenPos(ImVec2(x, y));
-    if (ImGui::Button("+ Modul")) ImGui::OpenPopup("##add");
-    addMenu();
+    {
+        std::string lab = s_.chainName + (rack_.changed.load() ? "  •" : "") + "      ##chainbtn";
+        ImGui::PushStyleColor(ImGuiCol_Button, col::card);
+        if (ImGui::Button(lab.c_str())) ImGui::OpenPopup("##chain");
+        ImGui::PopStyleColor();
+        {   // a small chevron
+            const ImVec2 r1 = ImGui::GetItemRectMax(), r0 = ImGui::GetItemRectMin();
+            const float cx = r1.x - 14 * dpi, cy = (r0.y + r1.y) * 0.5f;
+            dl->AddTriangleFilled(ImVec2(cx - 4 * dpi, cy - 2 * dpi), ImVec2(cx + 4 * dpi, cy - 2 * dpi), ImVec2(cx, cy + 3 * dpi), col::dim);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(rack_.changed.load() ? "Kette: speichern, laden … (• = nicht gespeichert)" : "Kette: speichern, laden …");
+    }
+    // the view: signal path | rack
     ImGui::SameLine(0, 18 * dpi);
+    {
+        const char* names[2] = {"Signalweg", "Rack"};
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        float segW[2], tot = 0;
+        for (int i = 0; i < 2; i++) { segW[i] = ImGui::CalcTextSize(names[i]).x + 26 * dpi; tot += segW[i]; }
+        const float fh = ImGui::GetFrameHeight();
+        dl->AddRectFilled(a, ImVec2(a.x + tot + 6 * dpi, a.y + fh), col::card, 8 * dpi);
+        float sx = a.x + 3 * dpi;
+        for (int i = 0; i < 2; i++) {
+            ImGui::SetCursorScreenPos(ImVec2(sx, a.y));
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##view", ImVec2(segW[i], fh))) s_.view = i;
+            const bool hov = ImGui::IsItemHovered();
+            ImGui::PopID();
+            if (s_.view == i) dl->AddRectFilled(ImVec2(sx, a.y + 3 * dpi), ImVec2(sx + segW[i], a.y + fh - 3 * dpi), col::cardHi, 6 * dpi);
+            dl->AddText(ImVec2(sx + 13 * dpi, a.y + (fh - ImGui::GetFontSize()) * 0.5f), s_.view == i ? col::text : hov ? col::text : col::dim, names[i]);
+            sx += segW[i];
+        }
+        ImGui::SetCursorScreenPos(ImVec2(a.x + tot + 6 * dpi, a.y));
+    }
+    if (s_.view == 1) {
+        ImGui::SameLine(0, 18 * dpi);
+        if (ImGui::Button("+ Modul")) ImGui::OpenPopup("##add");
+    }
+    addMenu();
     // chain menu
-    if (ImGui::Button("Kette")) ImGui::OpenPopup("##chain");
     if (ImGui::BeginPopup("##chain")) {
         ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted("Kette"); ImGui::PopFont();
         if (ImGui::MenuItem("Speichern", nullptr, false, !s_.chainName.empty())) {
@@ -242,8 +280,10 @@ void RackUi::topBar() {
         if (ImGui::MenuItem("Alles entfernen")) { rack_.clear(); selected = 0; }
         ImGui::EndPopup();
     }
-    ImGui::SameLine(0, 18 * dpi);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + w.x - 18 * dpi - (ImGui::CalcTextSize("Einstellungen").x + ImGui::GetStyle().FramePadding.x * 2), y));
+    ImGui::PushStyleColor(ImGuiCol_Button, col::rgb(0, 0, 0, 0));
     if (ImGui::Button("Einstellungen")) ImGui::OpenPopup("##prefs");
+    ImGui::PopStyleColor();
     if (ImGui::BeginPopup("##prefs")) {
         ImGui::PushFont(fonts().bold, 0.f); ImGui::TextUnformatted("Einstellungen"); ImGui::PopFont();
         ImGui::SetNextItemWidth(220 * dpi);
@@ -303,30 +343,46 @@ void RackUi::topBar() {
         bool fb = false;
         for (const auto& t : taps) for (const auto& o : outs) if (t == o) fb = true;
         if (fb) {
-            ImGui::SameLine(0, 24 * dpi);
+            ImGui::SetCursorScreenPos(ImVec2(x, p.y + h + 6 * dpi));
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(col::v(col::bad), "Rückkopplung: „Ton abgreifen“ und „Lautsprecher“ nutzen dasselbe Gerät");
         }
     }
 
-    // right: load and start
-    const float startW = 110 * dpi;
-    const float right = p.x + w.x - 18 * dpi;
-    ImGui::SetCursorScreenPos(ImVec2(right - startW, y));
-    const bool run = rack_.running();
-    ImGui::PushStyleColor(ImGuiCol_Button, run ? col::rgb(70, 40, 44) : col::accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, run ? col::rgb(95, 50, 55) : col::rgb(80, 205, 188));
-    ImGui::PushStyleColor(ImGuiCol_Text, run ? col::text : col::rgb(10, 24, 22));
-    ImGui::PushFont(fonts().bold, 0.f);
-    if (ImGui::Button(run ? "Stopp" : "Start", ImVec2(startW, 0))) { if (run) rack_.stop(); else startRack(); }
-    ImGui::PopFont();
-    ImGui::PopStyleColor(3);
-    char t[64];
-    std::snprintf(t, sizeof t, run ? "Auslastung %.0f %%" : "gestoppt", rack_.loadPercent.load());
-    const float tw = ImGui::CalcTextSize(t).x;
-    ImGui::SetCursorScreenPos(ImVec2(right - startW - 18 * dpi - tw, y));
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(t); ImGui::PopStyleColor();
+    // the middle: start / stop with the running time; right: the load
+    {
+        const bool run = rack_.running();
+        const double now = ImGui::GetTime();
+        if (run && runStart_ < 0) runStart_ = now;
+        if (!run) runStart_ = -1;
+        char t[32];
+        if (run) { const int sec = (int)(now - runStart_); std::snprintf(t, sizeof t, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60); }
+        else std::snprintf(t, sizeof t, "gestoppt");
+        ImGui::PushFont(fonts().mono, 0.f);
+        const float tw = ImGui::CalcTextSize(t).x;
+        ImGui::PopFont();
+        const float fh = ImGui::GetFrameHeight();
+        const float pillW = fh + 16 * dpi + tw + 34 * dpi;
+        const ImVec2 a(p.x + (w.x - pillW) * 0.5f, y - 2 * dpi);
+        dl->AddRectFilled(a, ImVec2(a.x + pillW, a.y + fh + 4 * dpi), col::card, (fh + 4 * dpi) * 0.5f);
+        ImGui::SetCursorScreenPos(a);
+        if (ImGui::InvisibleButton("##run", ImVec2(pillW, fh + 4 * dpi))) { if (run) rack_.stop(); else startRack(); }
+        const bool hov = ImGui::IsItemHovered();
+        if (hov) ImGui::SetTooltip(run ? "Stoppen" : "Starten");
+        const ImVec2 c(a.x + 4 * dpi + fh * 0.5f, a.y + (fh + 4 * dpi) * 0.5f);
+        dl->AddCircleFilled(c, fh * 0.5f - 1 * dpi, run ? col::text : col::accent);
+        if (run) dl->AddRectFilled(ImVec2(c.x - 4.5f * dpi, c.y - 4.5f * dpi), ImVec2(c.x + 4.5f * dpi, c.y + 4.5f * dpi), col::bg, 1.5f * dpi);
+        else dl->AddTriangleFilled(ImVec2(c.x - 3.5f * dpi, c.y - 6 * dpi), ImVec2(c.x - 3.5f * dpi, c.y + 6 * dpi), ImVec2(c.x + 6.5f * dpi, c.y), col::bg);
+        ImGui::PushFont(fonts().mono, 0.f);
+        dl->AddText(ImVec2(c.x + fh * 0.5f + 12 * dpi, c.y - ImGui::GetFontSize() * 0.5f), run ? col::text : (hov ? col::text : col::dim), t);
+        ImGui::PopFont();
+        if (run) dl->AddCircleFilled(ImVec2(a.x + pillW - 16 * dpi, c.y), 4 * dpi, rack_.lateBlocks.load() ? col::warn : col::good);
+        if (run) {
+            char l[48]; std::snprintf(l, sizeof l, "Auslastung %.0f %%", rack_.loadPercent.load());
+            const float lw = ImGui::CalcTextSize(l).x;
+            dl->AddText(ImVec2(p.x + w.x - 18 * dpi - (ImGui::CalcTextSize("Einstellungen").x + ImGui::GetStyle().FramePadding.x * 2) - 18 * dpi - lw, p.y + (h - ImGui::GetFontSize()) * 0.5f), col::faint, l);
+        }
+    }
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
 }
 
