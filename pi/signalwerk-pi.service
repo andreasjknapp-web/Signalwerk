@@ -1,0 +1,12 @@
+[Unit]
+Description=Signalwerk Pi-Helfer (ADS-B / 433 MHz umschalten)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/signalwerk-pi.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

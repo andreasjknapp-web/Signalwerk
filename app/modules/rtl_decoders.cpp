@@ -20,6 +20,9 @@
 #include "dect2/pager/pager_tel.h"
 #include "adsb_extra.h"
 #include "adsb_stats.h"
+#include "sensor_log.h"
+#include "pi_switch.h"
+#include "dect2/ism/ism_netin.h"
 #include "ui/map_view.h"
 #include "ui/widgets.h"
 #include <algorithm>
@@ -1532,6 +1535,12 @@ public:
         bool on = map::online();
         if (ui::toggle("##online", &on)) { map::setOnline(on); online_ = on; ch = true; }
         ImGui::SameLine(); ui::help("Lädt Kartenkacheln von OpenStreetMap und speichert sie auf dem Rechner. Der Kartenserver sieht nur, welchen Ausschnitt du ansiehst – nicht, was empfangen wird. Aus: nur schon gespeicherte Kacheln und ein grober Weltumriss.");
+        // the Pi universal receiver (Paket 10b): switch its one stick between ADS-B and 433 MHz
+        if (pi::switchRow(piHost_)) ch = true;
+        if (!piHost_.empty() && netList_.empty()) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * ImGui::GetStyle().FontScaleDpi);
+            if (ImGui::SmallButton("Pi als Empfänger im Netz eintragen")) { netList_ = piHost_ + ":30005"; std::snprintf(netBuf_, sizeof netBuf_, "%s", netList_.c_str()); applyNet(); ch = true; }
+        }
         // receivers on the network (a Raspberry Pi with readsb, dump1090, another computer): Beast on port 30005 or SBS on 30003
         ui::label("Empfänger im Netz");
         ImGui::SetNextItemWidth(-1);
@@ -1611,6 +1620,7 @@ public:
         v.push_back(fieldInt("verlauf_zeitraum", histRange_, 0, 5));
         v.push_back(fieldInt("auswertung_zeitraum", repRange_, 0, 4));
         v.push_back(fieldString("netz_empfaenger", netList_));
+        v.push_back(fieldString("pi_adresse", piHost_));
         v.push_back(fieldBool("netz_ueberall", netAny_));
         v.push_back({"auswertung_reiter", [this] { return std::to_string(repTab_); }, [this](const std::string& x) { try { repTab_ = repTabReq_ = std::clamp(std::stoi(x), 0, 3); } catch (...) {} }});
         return v;
@@ -1668,7 +1678,7 @@ private:
     int repRange_ = 0, repBand_ = 0, repTab_ = 0, repTabReq_ = 0;
     bool wideTab_ = false;
     // receivers on the network
-    std::string netList_;
+    std::string netList_, piHost_;
     char netBuf_[256] = {};
     bool netAny_ = false;
     std::thread netTh_;
@@ -2000,8 +2010,16 @@ std::string fieldText(const dect2::IsmField& f) {
 
 class IsmModule : public ChannelDecoder {
 public:
-    IsmModule() : ChannelDecoder(433.92e6) { rx_.setRealtime(true); }
-    ~IsmModule() override { stopWorker(); }
+    IsmModule() : ChannelDecoder(433.92e6) {
+        rx_.setRealtime(true);
+        net_.setCallback([this](const dect2::IsmNetReading& r) { onNet(r); });
+    }
+    ~IsmModule() override {
+        net_.stop();
+        stopWorker();
+        if (anaTh_.joinable()) anaTh_.join();
+        sensorlog::flush();
+    }
     const char* typeId() const override { return "ism"; }
     const char* fileTag() const override { return "Sensoren"; }
     double guard() const override { return 100000; }
@@ -2011,76 +2029,390 @@ public:
     void setOffset(double off, double centre) override { rx_.setCenterHz(centre); rx_.setSignalOffset(off); }
     void feedChannel(const cf32* x, size_t n) override { if (clearReq_.exchange(false)) rx_.clearDevices(); rx_.feed(x, n); }
     void flushDecoder() override { rx_.flush(); }
-    void poll() override { dect2::IsmTelemetry t; if (rx_.telemetry(t, seq_)) { seq_ = t.seq; t.raws.clear(); t.sigfox = {}; std::lock_guard<std::mutex> lk(mu_); tel_ = std::move(t); } }
-    void view(float h) override {
+    void poll() override {
+        dect2::IsmTelemetry t;
+        if (!rx_.telemetry(t, seq_)) return;
+        seq_ = t.seq;
+        // the logbook: every new transmission of a device (its count went up), and the bursts no protocol read
+        if (logOn_.load()) {
+            for (const auto& d : t.devices) {
+                const std::string k = d.model + "|" + d.id + "|" + (d.channel >= 0 ? std::to_string(d.channel) : d.channelName);
+                uint64_t& seen = counts_[k];
+                if (d.count > seen) {
+                    sensorlog::Obs o;
+                    o.wall = d.lastWall; o.model = d.model; o.id = d.id; o.channel = d.channel >= 0 ? std::to_string(d.channel) : d.channelName;
+                    o.kind = d.kind == "Weather" && !hasWindRain(d) ? "Thermo" : d.kind;
+                    std::string v;
+                    for (const auto& f : d.fields) { if (!v.empty()) v += "  ·  "; v += fieldText(f); }
+                    o.values = v; o.snrDb = d.snrDb; o.source = 0;
+                    sensorlog::record(o);
+                    seen = d.count;
+                }
+            }
+            for (auto it = t.raws.rbegin(); it != t.raws.rend(); ++it) {
+                if (it->wallTime < lastRaw_ || (it->wallTime == lastRaw_ && it->sec <= lastRawSec_)) continue;
+                lastRaw_ = it->wallTime; lastRawSec_ = it->sec;
+                sensorlog::Unknown u;
+                u.wall = it->wallTime; u.freqHz = it->freqHz; u.fsk = it->fsk; u.pulses = (int)it->pulses.size(); u.snrDb = it->snrDb;
+                char g[200];
+                std::snprintf(g, sizeof g, "%s%s  kurz %.0f µs, lang %.0f µs, Pause %.0f µs, %d Bit", it->fsk ? "FSK " : "OOK ", it->guess.code.c_str(), it->guess.shortUs, it->guess.longUs, it->guess.gapUs, it->guess.bits);
+                u.code = g;
+                sensorlog::recordUnknown(u);
+            }
+        }
+        t.raws.clear(); t.sigfox = {};
         std::lock_guard<std::mutex> lk(mu_);
-        char s[200];
-        std::snprintf(s, sizeof s, "%s  ·  %zu Geräte  ·  %llu Pakete gelesen, %llu unbekannte Signale", tel_.state == 2 ? "empfängt" : tel_.state == 1 ? "hört zu" : "wartet",
-                      tel_.devices.size(), (unsigned long long)tel_.blocksOk, (unsigned long long)tel_.blocksBad);
-        statusLine(tel_.state == 2, s);
-        if (beginTable("##dev", 6, h)) {
-            for (const char* c : {"Gerät", "Art", "Kennung", "Werte", "Frequenz", "zuletzt"}) ImGui::TableSetupColumn(c);
+        tel_ = std::move(t);
+    }
+    static bool hasWindRain(const dect2::IsmDevice& d) {
+        for (const auto& f : d.fields) if (f.name.find("wind") != std::string::npos || f.name.find("rain") != std::string::npos) return true;
+        return false;
+    }
+    // a reading from rtl_433 on the network (connection thread)
+    void onNet(const dect2::IsmNetReading& r) {
+        std::vector<std::string> keys;
+        std::string v;
+        for (const auto& f : r.fields) {
+            keys.push_back(f.key);
+            if (!v.empty()) v += "  ·  ";
+            if (!f.text.empty()) v += f.name + " " + f.text;
+            else { char b[64]; std::snprintf(b, sizeof b, "%.*f", std::clamp(f.decimals, 0, 4), f.value); std::string n = b; for (char& c : n) if (c == '.') c = ','; v += f.name + " " + n + (f.unit.empty() ? "" : " " + f.unit); }
+        }
+        if (r.battery == 0) v += "  ·  Batterie schwach";
+        sensorlog::Obs o;
+        o.wall = r.wall; o.model = r.model; o.id = r.id; o.channel = r.channel; o.kind = sensorlog::kindOf(r.type, keys);
+        o.values = v; o.snrDb = r.snrDb; o.source = r.source;
+        if (logOn_.load()) sensorlog::record(o);
+        std::lock_guard<std::mutex> lk(mu_);
+        NetDev& d = netDevs_[r.model + "|" + r.id + "|" + r.channel];
+        d.o = o; d.count++; d.freqHz = r.freqHz;
+        netLines_++;
+    }
+    struct NetDev { sensorlog::Obs o; uint64_t count = 0; double freqHz = 0; };
+
+    // ------------------------------------------------ the view: devices now, the logbook, unknown signals
+    void view(float h) override {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        static const char* const tabs[] = {"Geräte", "Logbuch", "Unbekannte Signale"};
+        for (int i = 0; i < 3; i++) {
+            if (i) ImGui::SameLine();
+            if (ImGui::RadioButton(tabs[i], tab_ == i)) { tab_ = i; if (i > 0) startAnalysis(); }
+        }
+        h -= ImGui::GetFrameHeightWithSpacing();
+        if (tab_ == 1) { logbook(h); return; }
+        if (tab_ == 2) { unknownView(h); return; }
+        std::lock_guard<std::mutex> lk(mu_);
+        char s[220];
+        std::snprintf(s, sizeof s, "%s  ·  %zu Geräte am Stick, %zu aus dem Netz  ·  %llu Pakete gelesen, %llu unbekannte Signale", tel_.state == 2 ? "empfängt" : tel_.state == 1 ? "hört zu" : "wartet",
+                      tel_.devices.size(), netDevs_.size(), (unsigned long long)tel_.blocksOk, (unsigned long long)tel_.blocksBad);
+        statusLine(tel_.state == 2 || !netDevs_.empty(), s);
+        if (beginTable("##dev", 7, h - ImGui::GetTextLineHeightWithSpacing() * 1.2f)) {
+            for (const char* c : {"Gerät", "Modell", "Kennung", "Werte", "Quelle", "Signal", "zuletzt"}) ImGui::TableSetupColumn(c);
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableHeadersRow();
             const auto now = std::time(nullptr);
-            for (const auto& d : tel_.devices) {
+            auto row = [&](const std::string& kind, const std::string& model, const std::string& id, const std::string& ch, const std::string& vals, const std::string& src, float snr, int64_t last) {
                 ImGui::TableNextRow();
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(d.model.c_str());
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(kindDe(d.kind).c_str());
-                ImGui::TableNextColumn();
-                std::string idt = d.id;
-                if (d.channel >= 0) idt += ", Kanal " + std::to_string(d.channel); else if (!d.channelName.empty()) idt += ", Kanal " + d.channelName;
-                ImGui::TextUnformatted(idt.c_str());
-                ImGui::TableNextColumn();
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(sensorlog::autoName(model, kind).c_str());
+                ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(model.c_str()); ImGui::PopStyleColor();
+                ImGui::TableNextColumn(); ImGui::TextUnformatted((id + (ch.empty() ? "" : ", Kanal " + ch)).c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(vals.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(src.c_str());
+                ImGui::TableNextColumn(); if (snr > -150) ImGui::Text("%.0f dB", snr);
+                ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(("vor " + ago(std::max<double>(0, (double)(now - last)))).c_str()); ImGui::PopStyleColor();
+            };
+            for (const auto& d : tel_.devices) {
                 std::string v;
                 for (const auto& f : d.fields) { if (!v.empty()) v += "  ·  "; v += fieldText(f); }
                 if (d.battery == 0) v += "  ·  Batterie schwach";
-                ImGui::TextUnformatted(v.c_str());
-                ImGui::TableNextColumn(); ImGui::TextUnformatted(d.freqHz > 1e6 ? mhz(d.freqHz).c_str() : "");
-                ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(("vor " + ago(std::max<double>(0, (double)(now - d.lastWall)))).c_str()); ImGui::PopStyleColor();
+                row(d.kind == "Weather" && !hasWindRain(d) ? "Thermo" : d.kind, d.model, d.id, d.channel >= 0 ? std::to_string(d.channel) : d.channelName, v, "Stick", d.snrDb, d.lastWall);
+            }
+            std::vector<const NetDev*> nd;
+            for (const auto& kv : netDevs_) nd.push_back(&kv.second);
+            std::sort(nd.begin(), nd.end(), [](const NetDev* a, const NetDev* b) { return a->o.wall > b->o.wall; });
+            for (const NetDev* d : nd) row(d->o.kind, d->o.model, d->o.id, d->o.channel, d->o.values, "Netz " + std::to_string(d->o.source), d->o.snrDb, d->o.wall);
+            ImGui::EndTable();
+        }
+        (void)dpi;
+    }
+
+    // the logbook (background analysis of the day files)
+    void startAnalysis() {
+        if (anaBusy_.load()) return;
+        if (anaTh_.joinable()) anaTh_.join();
+        anaBusy_ = true;
+        const int days = kDays[std::clamp(period_, 0, 2)];
+        anaTh_ = std::thread([this, days] {
+            const int64_t now = (int64_t)std::time(nullptr);
+            auto a = sensorlog::analyse(now, days);
+            auto s = sensorlog::sensors();
+            auto u = sensorlog::unknowns(now, std::min(days, 7));
+            std::lock_guard<std::mutex> lk(anaMu_);
+            ana_ = std::move(a); sens_ = std::move(s); unk_ = std::move(u);
+            anaAt_ = now;
+            anaBusy_ = false;
+        });
+    }
+    void logbook(float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        std::lock_guard<std::mutex> lk(anaMu_);
+        static const char* const pn[] = {"24 Stunden", "7 Tage", "30 Tage"};
+        ImGui::SetNextItemWidth(110 * dpi);
+        if (ImGui::Combo("##per", &period_, pn, 3)) { anaMu_.unlock(); startAnalysis(); anaMu_.lock(); }
+        ImGui::SameLine();
+        if (ImGui::Button(anaBusy_.load() ? "rechnet …" : "neu auswerten")) { anaMu_.unlock(); startAnalysis(); anaMu_.lock(); }
+        int cnt[4] = {0, 0, 0, 0};
+        const int64_t now = (int64_t)std::time(nullptr);
+        for (const auto& a : ana_) if (a.idx < (int)sens_.size() && (a.readings > 0 || a.group == sensorlog::Gone)) cnt[a.group]++;
+        for (int g : {0, 1, 2, 3}) {
+            ImGui::SameLine();
+            char b[48]; std::snprintf(b, sizeof b, "%s (%d)", sensorlog::groupDe((sensorlog::Group)g), cnt[g]);
+            bool on = (groups_ >> g) & 1;
+            if (ImGui::Checkbox(b, &on)) groups_ = on ? (groups_ | (1 << g)) : (groups_ & ~(1 << g));
+        }
+        const float detH = sel_ >= 0 ? 190 * dpi : 0;
+        if (beginTable("##log", 8, std::max(80.f, h - ImGui::GetFrameHeightWithSpacing() - detH))) {
+            for (const char* c : {"Gerät", "Gruppe", "Rhythmus", "Entfernung", "Lage", "zuletzt", "Meldungen", "letzte Werte"}) ImGui::TableSetupColumn(c);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableHeadersRow();
+            std::vector<const sensorlog::Analysis*> rows;
+            for (const auto& a : ana_) if (a.idx < (int)sens_.size() && (a.readings > 0 || a.group == sensorlog::Gone) && ((groups_ >> a.group) & 1)) rows.push_back(&a);
+            std::sort(rows.begin(), rows.end(), [&](auto* x, auto* y) { return sens_[(size_t)x->idx].last > sens_[(size_t)y->idx].last; });
+            for (const auto* a : rows) {
+                const sensorlog::Sensor& s = sens_[(size_t)a->idx];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (ImGui::Selectable((s.name() + "##" + std::to_string(s.idx)).c_str(), sel_ == s.idx, ImGuiSelectableFlags_SpanAllColumns)) { sel_ = s.idx; std::snprintf(nameBuf_, sizeof nameBuf_, "%s", s.user.c_str()); }
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(sensorlog::groupDe(a->group));
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(a->intervalS > 0 ? (a->intervalS < 120 ? std::to_string((int)a->intervalS) + " s" : std::to_string((int)(a->intervalS / 60)) + " min").c_str() : "–");
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(sensorlog::distanceDe(a->distance));
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(a->moving ? "bewegt" : a->side == 1 ? "näher am Pi" : a->side == -1 ? "näher am Stick" : a->side == 2 ? "Mitte" : "fest");
+                ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(("vor " + ago((double)std::max<int64_t>(0, now - s.last))).c_str()); ImGui::PopStyleColor();
+                ImGui::TableNextColumn(); ImGui::Text("%llu", (unsigned long long)a->readings);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(s.values.c_str());
+            }
+            ImGui::EndTable();
+        }
+        if (ana_.empty()) hint(anaBusy_.load() ? "wertet aus …" : "Noch nichts im Logbuch. Jede Meldung eines Sensors wird mitgeschrieben (Stick und Pi); die Auswertung füllt sich mit der Zeit.");
+        if (sel_ >= 0 && sel_ < (int)sens_.size() && sel_ < (int)ana_.size()) details(sens_[(size_t)sel_], ana_[(size_t)sel_], detH);
+    }
+    void details(const sensorlog::Sensor& s, const sensorlog::Analysis& a, float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        ImGui::BeginChild("##det", ImVec2(-1, h), ImGuiChildFlags_Borders);
+        ImGui::SetNextItemWidth(220 * dpi);
+        if (ImGui::InputTextWithHint("##nm", sensorlog::autoName(s.model, s.kind).c_str(), nameBuf_, sizeof nameBuf_, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) {
+            sensorlog::rename(s.idx, nameBuf_);
+            sens_[(size_t)s.idx].user = nameBuf_;
+        }
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, col::dim);
+        auto when = [](int64_t t) { char b[32]; const std::time_t tt = (std::time_t)t; std::tm l{};
+#ifdef _WIN32
+            localtime_s(&l, &tt);
+#else
+            localtime_r(&tt, &l);
+#endif
+            std::strftime(b, sizeof b, "%d.%m.%Y %H:%M", &l); return std::string(b); };
+        ImGui::Text("%s, Kennung %s%s  ·  zuerst %s  ·  zuletzt %s  ·  %llu Meldungen insgesamt", s.model.c_str(), s.id.c_str(), s.channel.empty() ? "" : (", Kanal " + s.channel).c_str(),
+                    when(s.first).c_str(), when(s.last).c_str(), (unsigned long long)s.count);
+        ImGui::PopStyleColor();
+        std::string line = sensorlog::rhythmDe(a.intervalS, s.kind);
+        if (a.distance >= 0) line += std::string("  ·  ") + sensorlog::distanceDe(a.distance);
+        if (a.moving) line += "  ·  bewegt sich (z. B. vorbeifahrendes Auto)";
+        if (a.side == 1) line += "  ·  liegt näher am Pi"; else if (a.side == -1) line += "  ·  liegt näher am Stick am PC"; else if (a.side == 2) line += "  ·  etwa gleich weit von Pi und Stick";
+        ImGui::TextWrapped("%s", line.c_str());
+        // three small charts: the last 30 days, the hours of the day, the signal course
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float W = ImGui::GetContentRegionAvail().x, ch = std::max(40.f, h - (ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y) - 26 * dpi);
+        const float w1 = W * 0.28f, w2 = W * 0.30f, w3 = W - w1 - w2 - 24 * dpi;
+        auto title = [&](float x, const char* t) { dl->AddText(ImVec2(x, p.y), col::faint, t); };
+        const float y0 = p.y + 16 * dpi, y1 = y0 + ch;
+        title(p.x, "letzte 30 Tage (heute rechts)");
+        for (int d = 0; d < 30; d++) {
+            const float x = p.x + w1 - (d + 1) * (w1 / 30.f);
+            dl->AddRectFilled(ImVec2(x + 1, y0), ImVec2(x + w1 / 30.f - 1, y1), a.days[(size_t)d] ? col::accent : col::card, 2);
+        }
+        const float x2 = p.x + w1 + 12 * dpi;
+        title(x2, "Tageszeit 0–23 Uhr");
+        int mx = 1;
+        for (int c : a.hours) mx = std::max(mx, c);
+        for (int hr = 0; hr < 24; hr++) {
+            const float x = x2 + hr * (w2 / 24.f), bh = (y1 - y0) * a.hours[(size_t)hr] / (float)mx;
+            dl->AddRectFilled(ImVec2(x + 1, y1 - bh), ImVec2(x + w2 / 24.f - 1, y1), col::sigAudio, 1);
+        }
+        const float x3 = x2 + w2 + 12 * dpi;
+        title(x3, "Signal über die Zeit (dB über Rauschen)");
+        dl->AddRectFilled(ImVec2(x3, y0), ImVec2(x3 + w3, y1), col::rgb(19, 22, 27), 3);
+        if (a.course.size() >= 2) {
+            const int64_t t0 = a.course.front().first, t1 = std::max(a.course.back().first, t0 + 1);
+            for (const auto& c : a.course) {
+                const float x = x3 + w3 * (float)(c.first - t0) / (float)(t1 - t0), y = y1 - (y1 - y0) * std::clamp(c.second / 50.f, 0.f, 1.f);
+                dl->AddCircleFilled(ImVec2(x, y), 1.6f * dpi, col::sigDecoder);
+            }
+        }
+        ImGui::Dummy(ImVec2(W, ch + 18 * dpi));
+        ImGui::EndChild();
+    }
+    void unknownView(float h) {
+        std::lock_guard<std::mutex> lk(anaMu_);
+        hint("Signale, die keines der Protokolle lesen konnte (Funkklingeln, Garagentore, unbekannte Geräte) – mit Pulsmuster. Nur vom Stick an diesem PC; die letzten 7 Tage.");
+        if (beginTable("##unk", 5, h - ImGui::GetTextLineHeightWithSpacing() * 2.4f)) {
+            for (const char* c : {"Zeit", "Frequenz", "Art", "Pulse", "Muster"}) ImGui::TableSetupColumn(c);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableHeadersRow();
+            for (const auto& u : unk_) {
+                ImGui::TableNextRow();
+                char b[32]; const std::time_t tt = (std::time_t)u.wall; std::tm l{};
+#ifdef _WIN32
+                localtime_s(&l, &tt);
+#else
+                localtime_r(&tt, &l);
+#endif
+                std::strftime(b, sizeof b, "%d.%m. %H:%M:%S", &l);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(b);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(u.freqHz > 1e6 ? mhz(u.freqHz).c_str() : "");
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(u.fsk ? "FSK" : "OOK");
+                ImGui::TableNextColumn(); ImGui::Text("%d", u.pulses);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(u.code.c_str());
             }
             ImGui::EndTable();
         }
     }
+
     void settings(bool& ch) override {
         ui::heading("Einstellungen");
         static const char* const pn[] = {"433,92", "868,30", "315,00"};
         static const double pf[] = {433.92e6, 868.30e6, 315.0e6};
         ch |= freqRow(pn, pf, 3);
+        ui::label("Bänder wechseln");
+        if (ui::toggle("##hop", &hop_)) { ch = true; nextHop_ = 0; }
+        ImGui::SameLine(); ui::help("Stellt den Stick abwechselnd auf 433,92 / 868,3 / 315 MHz – so werden alle Sensoren gehört, jeder Bereich aber nur einen Teil der Zeit.");
+        if (hop_) { float s = (float)hopS_; if (ui::sliderF("je Band", "##hops", &s, 20.f, 600.f, "%.0f s")) { hopS_ = (int)s; ch = true; } }
         float t = thr_;
         if (ui::sliderF("Signal ab", "##thr", &t, 8.f, 25.f, "%.0f dB über Rauschen")) { thr_ = t; rx_.setThresholdDb(thr_); ch = true; }
+        ui::label("Logbuch schreiben");
+        bool lo = logOn_.load();
+        if (ui::toggle("##log", &lo)) { logOn_ = lo; ch = true; }
+        ImGui::SameLine(); ui::help("Jede Meldung (Zeit, Sensor, Signalstärke) kommt in eine Tagesdatei im Ordner Sensoren – etwa 10 Byte je Meldung.");
+        if (gOpenFolder) { ImGui::SameLine(); if (ImGui::SmallButton("Ordner")) gOpenFolder(sensorlog::dir()); }
+        ui::heading("Raspberry Pi und Netz");
+        if (pi::switchRow(piHost_)) ch = true;
+        ui::label("Empfänger im Netz");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputTextWithHint("##net", "raspberrypi.local:30433", netBuf_, sizeof netBuf_, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) {
+            netList_ = netBuf_; applyNet(); ch = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("rtl_433 mit JSON-Ausgabe über TCP (der Signalwerk-Helfer auf dem Pi: Port 30433). Mehrere durch Komma.");
+        if (!piHost_.empty() && netList_.empty()) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * ImGui::GetStyle().FontScaleDpi);
+            if (ImGui::SmallButton("vom Pi-Empfänger übernehmen")) { netList_ = piHost_ + ":30433"; std::snprintf(netBuf_, sizeof netBuf_, "%s", netList_.c_str()); applyNet(); ch = true; }
+        }
+        ui::label("auch außerhalb des Heimnetzes");
+        if (ui::toggle("##netany", &netAny_)) { applyNet(); ch = true; }
+        for (const auto& so : net_.info()) {
+            const ImU32 c = so.state == 1 ? col::good : so.error.empty() ? col::warn : col::bad;
+            ImGui::TextColored(col::v(c), "●");
+            ImGui::SameLine();
+            if (so.state == 1) ImGui::Text("%s  ·  verbunden  ·  %llu Meldungen", so.name.c_str(), (unsigned long long)so.lines);
+            else ImGui::Text("%s  ·  %s", so.name.c_str(), so.error.empty() ? "verbindet …" : so.error.c_str());
+        }
         hint("Liest gut 100 Gerätearten (aus rtl_433): Wetterstationen, Thermometer, Reifendruck-Sensoren, Funkschalter, Strom- und Wasserzähler. "
              "Stick etwa 250 kHz über die Frequenz stellen (434,17 MHz), damit die Sensoren nicht auf der Störspitze in der Bandmitte liegen; 2,4 MS/s.");
     }
+    void applyNet() {
+        std::vector<std::string> v;
+        std::string cur;
+        for (char c : netList_ + ",") { if (c == ',' || c == ';' || c == ' ') { if (!cur.empty()) v.push_back(cur); cur.clear(); } else cur += c; }
+        net_.setSources(v, netAny_);
+    }
+    void drawWindows() override {
+        ChannelDecoder::drawWindows();
+        if (!hop_) return;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (now < nextHop_) return;
+        nextHop_ = now + std::max(20, hopS_);
+        static const double pf[] = {433.92e6, 868.30e6, 315.0e6};
+        hopIdx_ = (hopIdx_ + 1) % 3;
+        setFreq(pf[hopIdx_]);
+        std::string why;
+        if (IqTunable* t = iqTunableFor(id)) t->tuneTo(sdrCentre(), sdrMinRate(), &why);
+    }
     std::string saveText() override {
         std::lock_guard<std::mutex> lk(mu_);
-        if (tel_.devices.empty()) return {};
-        std::string s = "Geraet;Art;Kennung;Kanal;Werte;Frequenz_MHz\n";
+        if (tel_.devices.empty() && netDevs_.empty()) return {};
+        std::string s = "Geraet;Modell;Kennung;Kanal;Werte;Quelle;Frequenz_MHz\n";
         for (const auto& d : tel_.devices) {
             std::string v;
             for (const auto& f : d.fields) { if (!v.empty()) v += ", "; v += fieldText(f); }
             char b[48]; std::snprintf(b, sizeof b, "%.4f", d.freqHz / 1e6);
-            s += csvQ(d.model) + ";" + kindDe(d.kind) + ";" + csvQ(d.id) + ";" + (d.channel >= 0 ? std::to_string(d.channel) : d.channelName) + ";" + csvQ(v) + ";" + b + "\n";
+            s += csvQ(sensorlog::autoName(d.model, d.kind)) + ";" + csvQ(d.model) + ";" + csvQ(d.id) + ";" + (d.channel >= 0 ? std::to_string(d.channel) : d.channelName) + ";" + csvQ(v) + ";Stick;" + b + "\n";
+        }
+        for (const auto& kv : netDevs_) {
+            const auto& d = kv.second;
+            char b[48]; std::snprintf(b, sizeof b, "%.4f", d.freqHz / 1e6);
+            s += csvQ(sensorlog::autoName(d.o.model, d.o.kind)) + ";" + csvQ(d.o.model) + ";" + csvQ(d.o.id) + ";" + d.o.channel + ";" + csvQ(d.o.values) + ";Netz " + std::to_string(d.o.source) + ";" + b + "\n";
         }
         return s;
     }
-    void clearAll() override { clearReq_.store(true); }
-    std::string status() const override { std::lock_guard<std::mutex> lk(mu_); char t[64]; std::snprintf(t, sizeof t, "%zu Geräte", tel_.devices.size()); return t; }
-    std::vector<Field> fields() override { auto v = chanFields(); v.push_back(fieldFloat("schwelle_db", thr_, 8.f, 25.f)); return v; }
-    void applySettings() override { rx_.setThresholdDb(thr_); }
+    void clearAll() override { clearReq_.store(true); std::lock_guard<std::mutex> lk(mu_); netDevs_.clear(); }
+    std::string status() const override {
+        std::lock_guard<std::mutex> lk(mu_);
+        char t[96];
+        if (netDevs_.empty()) std::snprintf(t, sizeof t, "%zu Geräte", tel_.devices.size());
+        else std::snprintf(t, sizeof t, "%zu Geräte  ·  %zu aus dem Netz", tel_.devices.size(), netDevs_.size());
+        return t;
+    }
+    std::vector<Field> fields() override {
+        auto v = chanFields();
+        v.push_back(fieldFloat("schwelle_db", thr_, 8.f, 25.f));
+        v.push_back(fieldAtomicBool("logbuch", logOn_));
+        v.push_back(fieldString("pi_adresse", piHost_));
+        v.push_back(fieldString("netz_empfaenger", netList_));
+        v.push_back(fieldBool("netz_ueberall", netAny_));
+        v.push_back(fieldBool("baender_wechseln", hop_));
+        v.push_back(fieldInt("baender_s", hopS_, 20, 600));
+        v.push_back(fieldInt("logbuch_zeitraum", period_, 0, 2));
+        return v;
+    }
+    void applySettings() override {
+        rx_.setThresholdDb(thr_);
+        std::snprintf(netBuf_, sizeof netBuf_, "%s", netList_.c_str());
+        applyNet();
+    }
     void testRealtime(bool on) { rx_.setRealtime(on); }
     std::string testText() {
         std::lock_guard<std::mutex> lk(mu_);
         std::string s;
         for (const auto& d : tel_.devices) { s += d.model + "|" + d.id + "|"; for (const auto& f : d.fields) s += fieldText(f) + ";"; s += "\n"; }
+        for (const auto& kv : netDevs_) s += "net:" + kv.second.o.model + "|" + kv.second.o.id + "|" + kv.second.o.values + "\n";
         return s;
     }
 private:
+    static constexpr int kDays[3] = {1, 7, 30};
     dect2::IsmReceiver rx_;
+    dect2::IsmNetIn net_;
     uint64_t seq_ = 0;
     dect2::IsmTelemetry tel_;
-    std::atomic<bool> clearReq_{false};
+    std::atomic<bool> clearReq_{false}, logOn_{true}, anaBusy_{false};
     float thr_ = 13.f;
+    std::map<std::string, uint64_t> counts_;
+    int64_t lastRaw_ = 0;
+    double lastRawSec_ = -1;
+    std::map<std::string, NetDev> netDevs_;
+    uint64_t netLines_ = 0;
+    std::string piHost_, netList_;
+    char netBuf_[256] = "";
+    bool netAny_ = false, hop_ = false;
+    int hopS_ = 120, hopIdx_ = 0, tab_ = 0, period_ = 1, groups_ = 15, sel_ = -1;
+    double nextHop_ = 0;
+    std::thread anaTh_;
+    std::mutex anaMu_;
+    std::vector<sensorlog::Analysis> ana_;
+    std::vector<sensorlog::Sensor> sens_;
+    std::vector<sensorlog::Unknown> unk_;
+    int64_t anaAt_ = 0;
+    char nameBuf_[128] = "";
 };
 
 }  // namespace

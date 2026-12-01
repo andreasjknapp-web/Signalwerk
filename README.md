@@ -229,6 +229,18 @@ Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
 **RTTY automatisch:** Geschwindigkeit, Shift und Polarität werden selbst gefunden (z. B. DWD 50 Bd / 450 Hz, Amateurfunk 45,45 Bd /
 170 Hz). Eine Auswahl von Hand schaltet die Automatik aus.
 
+**433-MHz-Sensoren: Logbuch, Pi und Netz**
+- **Geräte:** alles, was gerade funkt – vom Stick an diesem PC und von rtl_433 auf dem Pi –, mit lesbarem Namen („Wetterstation
+  Bresser“, „Reifendrucksensor Renault“), Werten, Quelle und Signalstärke.
+- **Logbuch:** jeder je gehörte Sensor mit Gruppe (immer da / neu / kommt ab und zu / verschwunden), Sende-Rhythmus, grober
+  Entfernung (sehr nah / Nachbarschaft / weit weg), „bewegt“ (z. B. Reifendrucksensoren vorbeifahrender Autos) und – wenn Pi und Stick
+  ihn hören – auf welcher Seite er liegt. Angeklickt: die letzten 30 Tage, die Tageszeiten und der Signalverlauf; eigener Name möglich.
+- **Unbekannte Signale:** was keines der Protokolle lesen konnte, mit Pulsmuster (Funkklingeln, Garagentore …).
+- **Bänder wechseln:** der Stick geht reihum über 433,92 / 868,3 / 315 MHz.
+- **Pi-Empfänger:** ein Stick am Raspberry Pi, von Signalwerk aus umschaltbar zwischen **ADS-B** und **433 MHz** (Knöpfe im ADS-B- und im
+  Sensoren-Modul). Dazu auf dem Pi einmal den Helfer einrichten: Ordner `Pi-Helfer` aus dem Download (oder `pi/` im Repository) auf den
+  Pi kopieren, dort `sudo sh install.sh`. Der Helfer schaltet readsb und rtl_433 um und schickt die Sensoren auf Port 30433.
+
 **Sprache sauber machen – Vorher/Nachher**
 - **Sprachentrauscher (DeepFilterNet):** KI-Rauschunterdrückung (DeepFilterNet 3). Braucht `df.dll` und `DeepFilterNet3_onnx.tar.gz`
   neben `Signalwerk.exe` (liegen im Download bei). Das Modell lädt beim Start im Hintergrund; bis dahin geht der Ton unverändert durch.

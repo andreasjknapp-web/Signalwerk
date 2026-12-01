@@ -337,3 +337,18 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 
 ### Prüfung
 - `tests/test_wecker.cpp`, `tests/test_fax_gallery.cpp`, `tests/test_decoders.cpp` (neu: rtty_dwd, rtty_rev).
+
+## Paket 10b: Pi-Universalempfänger und Sensor-Logbuch (01.12.2026)
+
+### Neu
+- **Pi-Helfer** (`pi/signalwerk-pi.py`, Dienst, `install.sh`): ein Stick, von Hand umschaltbar ADS-B (readsb) ↔ 433 MHz (rtl_433,
+  433,92 / 868,3 / 315 MHz im Wechsel, mit Pegel); Steuerung Port 30100, Sensoren als JSON-Zeilen auf Port 30433.
+- **Sensoren aus dem Netz** (`lib/src/dec/ism/ism_netin.cpp`): rtl_433-JSON über TCP, deutsche Feldnamen und Einheiten.
+- **Sensor-Logbuch** (`app/modules/sensor_log.cpp`): 10 Byte je Meldung, eine Datei je UTC-Tag; Gruppen, Rhythmus, Entfernung, bewegt,
+  Seite bei zwei Empfängern, Tagesmuster, 30-Tage-Leiste, Signalverlauf, unbekannte Signale; Namen automatisch oder eigene.
+- **Umschalter** im ADS-B- und Sensoren-Modul; **Bänder wechseln** für den Stick am PC.
+
+### Prüfung
+- `tests/test_sensors.cpp`: JSON-Zeile, Netzempfang ins Modul und ins Logbuch, Steuerbefehl an den Pi-Helfer, Auswertung (immer da /
+  neu / verschwunden, Rhythmus, Entfernung, bewegt, Seite), Liste übersteht Neustart, unbekannte Signale.
+- Pi-Helfer lokal mit nachgebildetem systemctl und rtl_433 geprüft (Umschalten, JSON-Weitergabe, Fehlerbefehl).
