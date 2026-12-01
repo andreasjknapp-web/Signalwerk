@@ -352,3 +352,16 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 - `tests/test_sensors.cpp`: JSON-Zeile, Netzempfang ins Modul und ins Logbuch, Steuerbefehl an den Pi-Helfer, Auswertung (immer da /
   neu / verschwunden, Rhythmus, Entfernung, bewegt, Seite), Liste übersteht Neustart, unbekannte Signale.
 - Pi-Helfer lokal mit nachgebildetem systemctl und rtl_433 geprüft (Umschalten, JSON-Weitergabe, Fehlerbefehl).
+
+## Paket 10c: AIS am Rhein (01.12.2026)
+
+### Neu
+- **Inland-AIS** (DAC 200 FI 10) im AIS-Modul: ERI-Schiffsart deutsch, ENI, Maße, Tiefgang, beladen/leer, blaue Kegel; Fahrtrichtung
+  zu Berg / zu Tal aus Kurs und Fließrichtung.
+- **Rhein-Karte**, **Schiffs-Logbuch** (`app/modules/ais_log.cpp`, ein Besuch je Zeile, Monatsdateien) und **Auswertung** (Stammgäste,
+  Tageszeiten, Wochentage, Rekorde).
+- **Pegel** von PEGELONLINE (`stations.json`, Trend aus den letzten 3 Stunden); kleiner JSON-Leser `app/core/json_lite.h`.
+
+### Prüfung
+- `tests/test_ais_rhein.cpp`: zwei Binnenschiffe als echte AIS-Bursts (Position + Inland-Daten) durch das Modul, Richtung, Logbuch,
+  Wiederkehr nach zwei Stunden, Auswertung, Antwort von PEGELONLINE.

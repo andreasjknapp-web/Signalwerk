@@ -21,6 +21,7 @@
 #include "adsb_extra.h"
 #include "adsb_stats.h"
 #include "sensor_log.h"
+#include "ais_log.h"
 #include "pi_switch.h"
 #include "dect2/ism/ism_netin.h"
 #include "ui/map_view.h"
@@ -1709,10 +1710,39 @@ std::string shipTypeDe(int t, int cls) {
     }
 }
 
+// Inland AIS (CCNR, DAC 200 FI 10): what the Rhine barges send besides the normal AIS
+struct InlandData { std::string eni, typeDe; float lengthM = 0, beamM = 0, draughtM = 0; int loaded = -1, cones = -1; };
+float leadingNum(const std::string& s) { return (float)std::atof(s.c_str()); }
+bool inlandFrom(const dect2::AisAppRecord& r, InlandData& d) {
+    if (r.dac != 200 || r.fi != 10) return false;
+    for (const auto& f : r.fields) {
+        if (f.key == "ENI") d.eni = f.value;
+        else if (f.key == "Length") d.lengthM = leadingNum(f.value);
+        else if (f.key == "Beam") d.beamM = leadingNum(f.value);
+        else if (f.key == "Draught") d.draughtM = leadingNum(f.value);
+        else if (f.key == "Load") d.loaded = f.value == "loaded" ? 1 : f.value == "unloaded" ? 0 : -1;
+        else if (f.key == "Hazard") d.cones = f.value.empty() ? -1 : f.value[0] >= '0' && f.value[0] <= '3' ? f.value[0] - '0' : f.value == "B-flag" ? 4 : -1;
+        else if (f.key == "Ship type") {
+            const size_t o = f.value.rfind('(');
+            const int code = o == std::string::npos ? 0 : std::atoi(f.value.c_str() + o + 1);
+            d.typeDe = aislog::eriDe(code);
+            if (d.typeDe.empty() && code) d.typeDe = "ERI-Typ " + std::to_string(code);
+        }
+    }
+    return true;
+}
+std::string conesDe(int c) { return c == 0 ? "kein Gefahrgut" : c == 1 ? "1 blauer Kegel" : c == 2 || c == 3 ? std::to_string(c) + " blaue Kegel" : c == 4 ? "B-Flagge" : "–"; }
+
 class AisModule : public ChannelDecoder {
 public:
     AisModule() : ChannelDecoder(162.0e6) {}
-    ~AisModule() override { stopWorker(); }
+    ~AisModule() override {
+        quit_ = true;
+        if (gaugeTh_.joinable()) gaugeTh_.join();
+        if (repTh_.joinable()) repTh_.join();
+        stopWorker();
+        aislog::closeAll((int64_t)std::time(nullptr));
+    }
     const char* typeId() const override { return "ais"; }
     const char* fileTag() const override { return "AIS"; }
     void configure(double rate) override { rx_.configure(rate); }
@@ -1721,70 +1751,451 @@ public:
     double markHalf() const override { return 37500; }
     double sdrCentre() const override { return freq_.load(); }   // between the two channels: neither sits on the spike
     void feedChannel(const cf32* x, size_t n) override { if (clearReq_.exchange(false)) rx_.clearResults(); rx_.feed(x, n); }
-    void poll() override { dect2::AisTelemetry t; if (rx_.telemetry(t, seq_)) { seq_ = t.seq; t.recent.clear(); t.apps.clear(); std::lock_guard<std::mutex> lk(mu_); tel_ = std::move(t); } }
+    void poll() override {
+        dect2::AisTelemetry t;
+        if (!rx_.telemetry(t, seq_)) return;
+        seq_ = t.seq;
+        std::map<uint32_t, InlandData> inl;
+        for (const auto& r : t.apps) { InlandData d; if (inlandFrom(r, d)) inl[r.mmsi] = d; }
+        t.recent.clear(); t.apps.clear();
+        const int64_t now = (int64_t)std::time(nullptr);
+        std::lock_guard<std::mutex> lk(mu_);
+        for (auto& kv : inl) inland_[kv.first] = kv.second;
+        // the logbook: every station with a new message
+        if (logOn_.load())
+            for (const auto& v : t.vessels) {
+                if (v.cls == dect2::AIS_CLASS_BASE || v.cls == dect2::AIS_CLASS_ATON) continue;
+                uint32_t& seen = msgs_[v.mmsi];
+                if (v.messages == seen) continue;
+                seen = v.messages;
+                aislog::Obs o;
+                o.mmsi = v.mmsi; o.name = v.name; o.callsign = v.callsign; o.sogKn = v.sog; o.cogDeg = v.cog; o.hasPos = v.hasPos; o.lat = v.lat; o.lon = v.lon;
+                o.type = shipTypeDe(v.shipType, v.cls); o.draughtM = v.draughtM;
+                if (v.dimA + v.dimB > 0) o.lengthM = (float)(v.dimA + v.dimB);
+                auto it = inland_.find(v.mmsi);
+                if (it != inland_.end()) {
+                    const InlandData& d = it->second;
+                    if (!d.typeDe.empty()) o.type = d.typeDe;
+                    if (d.lengthM > 0) o.lengthM = d.lengthM;
+                    if (d.draughtM > 0) o.draughtM = d.draughtM;
+                    o.loaded = d.loaded; o.cones = d.cones; o.eni = d.eni;
+                }
+                aislog::update(now, o);
+            }
+        aislog::tick(now);
+        tel_ = std::move(t);
+    }
+    // ------------------------------------------------ the view
     void view(float h) override {
+        static const char* const tabs[] = {"Schiffe", "Rhein-Karte", "Logbuch", "Auswertung"};
+        for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(tabs[i], tab_ == i)) { tab_ = i; if (i >= 2) startReport(); } }
+        ImGui::SameLine();
+        gaugeLine();
+        h -= ImGui::GetFrameHeightWithSpacing();
+        if (tab_ == 1) { mapView(h); return; }
+        if (tab_ == 2) { logView(h); return; }
+        if (tab_ == 3) { reportView(h); return; }
         std::lock_guard<std::mutex> lk(mu_);
         char s[200];
         std::snprintf(s, sizeof s, "%s  ·  %u Stationen  ·  Kanal A %.0f, B %.0f Meldungen/min  ·  %llu gut, %llu fehlerhaft", tel_.state == 2 ? "empfängt" : tel_.state == 1 ? "Signal, keine gute Meldung" : "sucht",
                       tel_.vesselCount, tel_.burstsPerMin[0], tel_.burstsPerMin[1], (unsigned long long)tel_.blocksOk, (unsigned long long)tel_.blocksBad);
         statusLine(tel_.state == 2, s);
-        if (beginTable("##ships", 10, h)) {
-            for (const char* c : {"MMSI", "Name", "Rufzeichen", "Art", "Status", "Position", "Fahrt", "Kurs", "Ziel", "zuletzt"}) ImGui::TableSetupColumn(c);
+        if (beginTable("##ships", 12, h - ImGui::GetTextLineHeightWithSpacing() * 1.2f)) {
+            for (const char* c : {"MMSI", "Name", "Art", "Länge", "Tiefgang", "Ladung", "Gefahrgut", "Status", "Fahrt", "Richtung", "Ziel", "zuletzt"}) ImGui::TableSetupColumn(c);
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableHeadersRow();
             for (const auto& v : tel_.vessels) {
+                const Row r = row(v);
                 ImGui::TableNextRow();
                 auto cell = [](const std::string& t, ImU32 c = 0) { ImGui::TableNextColumn(); if (c) ImGui::PushStyleColor(ImGuiCol_Text, c); ImGui::TextUnformatted(t.empty() ? "–" : t.c_str()); if (c) ImGui::PopStyleColor(); };
-                char b[64];
-                cell(std::to_string(v.mmsi), v.navStatus == 14 ? col::warn : 0);
-                cell(v.name); cell(v.callsign); cell(shipTypeDe(v.shipType, v.cls)); cell(navStatusDe(v.navStatus));
-                if (v.hasPos) std::snprintf(b, sizeof b, "%.4f, %.4f", v.lat, v.lon); else b[0] = 0;
-                cell(b);
-                if (v.sog >= 0) std::snprintf(b, sizeof b, "%.1f kn", v.sog); else b[0] = 0;
-                cell(b);
-                if (v.cog >= 0) std::snprintf(b, sizeof b, "%.0f°", v.cog); else b[0] = 0;
-                cell(b);
-                cell(v.destination);
+                ImGui::TableNextColumn();
+                if (ImGui::Selectable((std::to_string(v.mmsi) + "##s").c_str(), sel_ == v.mmsi, ImGuiSelectableFlags_SpanAllColumns)) sel_ = v.mmsi;
+                cell(v.name); cell(r.type); cell(r.length); cell(r.draught); cell(r.load); cell(r.cones, r.conesN > 0 ? col::warn : 0);
+                cell(navStatusDe(v.navStatus), v.navStatus == 14 ? col::bad : 0); cell(r.speed); cell(r.dir); cell(v.destination);
                 cell("vor " + ago(v.ageSec), col::dim);
             }
             ImGui::EndTable();
         }
     }
+    struct Row { std::string type, length, draught, load, cones, speed, dir, eni; int conesN = -1, loaded = -1; float lengthM = 0, draughtM = 0; };
+    Row row(const dect2::AisVessel& v) const {   // under mu_
+        Row r;
+        r.type = shipTypeDe(v.shipType, v.cls);
+        r.lengthM = v.dimA + v.dimB > 0 ? (float)(v.dimA + v.dimB) : 0;
+        r.draughtM = v.draughtM;
+        auto it = inland_.find(v.mmsi);
+        if (it != inland_.end()) {
+            const InlandData& d = it->second;
+            if (!d.typeDe.empty()) r.type = d.typeDe;
+            if (d.lengthM > 0) r.lengthM = d.lengthM;
+            if (d.draughtM > 0) r.draughtM = d.draughtM;
+            r.loaded = d.loaded; r.conesN = d.cones; r.eni = d.eni;
+        }
+        char b[48];
+        if (r.lengthM > 0) { std::snprintf(b, sizeof b, "%.0f m", r.lengthM); r.length = b; }
+        if (r.draughtM > 0) { std::snprintf(b, sizeof b, "%.2f m", r.draughtM); r.draught = b; for (char& c : r.draught) if (c == '.') c = ','; }
+        r.load = r.loaded == 1 ? "beladen" : r.loaded == 0 ? "leer" : "";
+        r.cones = r.conesN >= 0 ? conesDe(r.conesN) : "";
+        if (v.sog >= 0) { std::snprintf(b, sizeof b, "%.1f km/h", v.sog * 1.852); r.speed = b; for (char& c : r.speed) if (c == '.') c = ','; }
+        if (v.sog >= 1.0f && v.cog >= 0) { const int d = aislog::directionOf(v.cog, flow_); r.dir = d == 1 ? "zu Berg" : d == -1 ? "zu Tal" : "quer"; }
+        return r;
+    }
+
+    // the Rhine map: ships as arrows, coloured by what they carry; click: details beside
+    void mapView(float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!mapCentred_) {
+            mapCentred_ = true;
+            if (homeOn_) { view_.lat = lat_; view_.lon = lon_; view_.zoom = 12; }
+            else for (const auto& v : tel_.vessels) if (v.hasPos) { view_.lat = v.lat; view_.lon = v.lon; view_.zoom = 11; break; }
+        }
+        const float detW = 290 * dpi;
+        const map::Result r = map::begin("##aismap", view_, ImVec2(std::max(120.f, ImGui::GetContentRegionAvail().x - detW - 8 * dpi), std::max(120.f, h)));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const map::Proj& P = r.proj;
+        if (homeOn_) { const ImVec2 c = P(lat_, lon_); dl->AddCircleFilled(c, 4.5f * dpi, col::rgb(46, 190, 160)); dl->AddCircle(c, 7.f * dpi, col::rgb(46, 190, 160), 0, 1.5f); }
+        uint32_t near = 0;
+        float nearD = 14 * dpi;
+        for (const auto& v : tel_.vessels) {
+            if (!v.hasPos) continue;
+            const Row rw = row(v);
+            const ImU32 c = rw.conesN > 0 && rw.conesN <= 3 ? col::rgb(240, 120, 60) : rw.loaded == 1 ? col::rgb(96, 150, 255) : rw.loaded == 0 ? col::rgb(150, 210, 160)
+                          : v.cls == dect2::AIS_CLASS_ATON ? col::rgb(250, 204, 21) : col::rgb(200, 205, 215);
+            for (size_t i = 1; i < v.track.size(); i++) dl->AddLine(P(v.track[i - 1].lat, v.track[i - 1].lon), P(v.track[i].lat, v.track[i].lon), (c & 0x00FFFFFF) | 0x90000000, 1.5f * dpi);
+            const ImVec2 p = P(v.lat, v.lon);
+            if (!P.inside(p, 30)) continue;
+            const bool isSel = v.mmsi == sel_;
+            const float k = (isSel ? 1.35f : 1.f) * dpi;
+            const float hd = v.heading >= 0 && v.heading < 360 ? (float)v.heading : v.cog >= 0 ? v.cog : -1;
+            if (hd >= 0 && v.cls != dect2::AIS_CLASS_ATON) {
+                const float a = hd * 3.14159265f / 180.f, s = std::sin(a), co = std::cos(a);
+                auto pt = [&](float x, float y) { return ImVec2(p.x + (x * co + y * s) * k, p.y + (x * s - y * co) * k); };   // y forward
+                const ImVec2 q[4] = {pt(0, 10), pt(5, -6), pt(0, -3), pt(-5, -6)};
+                dl->AddConcavePolyFilled(q, 4, c);
+                dl->AddPolyline(q, 4, col::rgb(10, 12, 16), ImDrawFlags_Closed, 1.f);
+            } else dl->AddCircleFilled(p, 4.5f * k, c);
+            if (isSel) dl->AddCircle(p, 13 * k, col::rgb(255, 255, 255), 0, 1.5f);
+            if (view_.zoom >= 12 && !v.name.empty()) dl->AddText(ImVec2(p.x + 9 * dpi, p.y - 7 * dpi), col::rgb(230, 235, 245), v.name.c_str());
+            if (r.clicked) { const float d = std::hypot(p.x - r.clickPos.x, p.y - r.clickPos.y); if (d < nearD) { nearD = d; near = v.mmsi; } }
+        }
+        if (r.clicked) sel_ = near;
+        // the legend
+        const ImVec2 lg(P.p0.x + 8 * dpi, P.p0.y + 8 * dpi);
+        const std::pair<ImU32, const char*> items[] = {{col::rgb(96, 150, 255), "beladen"}, {col::rgb(150, 210, 160), "leer"}, {col::rgb(240, 120, 60), "Gefahrgut"}, {col::rgb(200, 205, 215), "unbekannt"}};
+        dl->AddRectFilled(lg, ImVec2(lg.x + 108 * dpi, lg.y + 78 * dpi), col::rgb(15, 17, 21, 200), 4 * dpi);
+        for (int i = 0; i < 4; i++) {
+            dl->AddCircleFilled(ImVec2(lg.x + 10 * dpi, lg.y + (11 + 18 * i) * dpi), 4.5f * dpi, items[i].first);
+            dl->AddText(ImVec2(lg.x + 20 * dpi, lg.y + (3 + 18 * i) * dpi), col::rgb(220, 226, 236), items[i].second);
+        }
+        map::end(r);
+        ImGui::SameLine();
+        ImGui::BeginChild("##aisdet", ImVec2(detW, std::max(120.f, h)), ImGuiChildFlags_Borders);
+        details();
+        ImGui::EndChild();
+    }
+    void details() {   // under mu_
+        const dect2::AisVessel* v = nullptr;
+        for (const auto& x : tel_.vessels) if (x.mmsi == sel_) v = &x;
+        if (!v) { hint("Ein Schiff auf der Karte anklicken."); gaugeBox(); return; }
+        const Row r = row(*v);
+        ImGui::PushStyleColor(ImGuiCol_Text, col::accent);
+        ImGui::TextWrapped("%s", v->name.empty() ? "(Name noch nicht empfangen)" : v->name.c_str());
+        ImGui::PopStyleColor();
+        auto kv = [](const char* k, const std::string& val) { if (val.empty()) return; ImGui::PushStyleColor(ImGuiCol_Text, col::dim); ImGui::TextUnformatted(k); ImGui::PopStyleColor(); ImGui::SameLine(110 * ImGui::GetStyle().FontScaleDpi); ImGui::TextWrapped("%s", val.c_str()); };
+        kv("Art", r.type);
+        kv("MMSI", std::to_string(v->mmsi));
+        kv("ENI", r.eni);
+        kv("Rufzeichen", v->callsign);
+        std::string dims = r.length;
+        auto it = inland_.find(v->mmsi);
+        if (it != inland_.end() && it->second.beamM > 0) { char b[32]; std::snprintf(b, sizeof b, " × %.1f m", it->second.beamM); dims += b; }
+        else if (v->dimC + v->dimD > 0) dims += " × " + std::to_string(v->dimC + v->dimD) + " m";
+        kv("Größe", dims);
+        kv("Tiefgang", r.draught);
+        kv("Ladung", r.load);
+        kv("Gefahrgut", r.cones);
+        kv("Status", navStatusDe(v->navStatus));
+        kv("Fahrt", r.speed);
+        kv("Richtung", r.dir);
+        if (v->cog >= 0) kv("Kurs", std::to_string((int)v->cog) + "°");
+        kv("Ziel", v->destination);
+        kv("zuletzt", "vor " + ago(v->ageSec));
+        if (r.draughtM > 0 && gaugeKaub_ >= 0) {
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
+            ImGui::TextWrapped("Tiefgang %.2f m bei Pegel Kaub %.0f cm (Faustregel: Fahrrinne am Mittelrhein etwa Pegel Kaub + 1,0 bis 1,9 m).", r.draughtM, gaugeKaub_);
+            ImGui::PopStyleColor();
+        }
+        gaugeBox();
+    }
+    // ------------------------------------------------ the water level
+    void gaugeLine() {
+        std::lock_guard<std::mutex> lk(gMu_);
+        if (!pegelOn_ || gaugeName_.empty()) return;
+        ImGui::PushStyleColor(ImGuiCol_Text, col::dim);
+        if (gaugeCm_ >= 0) ImGui::Text("Pegel %s %.0f cm%s", gaugeName_.c_str(), gaugeCm_, trendKnown_ ? (trend_ > 0 ? " ↑" : trend_ < 0 ? " ↓" : " →") : "");
+        else ImGui::Text("Pegel %s …", gaugeName_.c_str());
+        ImGui::PopStyleColor();
+    }
+    void gaugeBox() {
+        std::lock_guard<std::mutex> lk(gMu_);
+        if (!pegelOn_) return;
+        ImGui::Spacing();
+        ui::heading("Wasserstand (PEGELONLINE)");
+        if (!gaugeErr_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, col::warn); ImGui::TextWrapped("%s", gaugeErr_.c_str()); ImGui::PopStyleColor(); }
+        if (gaugeCm_ >= 0) {
+            ImGui::Text("%s: %.0f cm", gaugeName_.c_str(), gaugeCm_);
+            if (trendKnown_) { ImGui::SameLine(); ImGui::TextColored(col::v(col::dim), trend_ > 0 ? "steigt %d cm/h" : trend_ < 0 ? "fällt %d cm/h" : "gleichbleibend", std::abs(trend_)); }
+            ImGui::PushStyleColor(ImGuiCol_Text, col::faint); ImGui::TextUnformatted(gaugeTime_.c_str()); ImGui::PopStyleColor();
+        }
+        if (gaugeKaub_ >= 0 && gaugeName_ != "KAUB") ImGui::Text("KAUB (Richtpegel): %.0f cm", gaugeKaub_);
+    }
+    void gaugeLoop() {
+        double next = 0;
+        while (!quit_.load()) {
+            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (pegelOn_ && (now >= next || gaugeReq_.exchange(false))) {
+                next = now + 900;   // every 15 minutes (PEGELONLINE measures every 15 minutes)
+                std::vector<aislog::Gauge> g;
+                std::string err;
+                const bool ok = aislog::fetchGauges(g, err);
+                std::string uuid;
+                {
+                    std::lock_guard<std::mutex> lk(gMu_);
+                    gaugeErr_ = ok ? "" : err;
+                    if (ok) {
+                        gauges_ = g;
+                        gaugeCm_ = -1; gaugeKaub_ = -1;
+                        for (const auto& x : g) {
+                            if (x.name == gaugeName_) { gaugeCm_ = x.levelCm; gaugeTime_ = x.time.substr(0, 16); uuid = x.uuid; for (char& c : gaugeTime_) if (c == 'T') c = ' '; }
+                            if (x.name == "KAUB") gaugeKaub_ = x.levelCm;
+                        }
+                    }
+                }
+                int tr = 0;
+                if (!uuid.empty() && aislog::fetchTrend(uuid, tr, err)) { std::lock_guard<std::mutex> lk(gMu_); trend_ = tr; trendKnown_ = true; }
+            }
+            for (int i = 0; i < 10 && !quit_.load() && !gaugeReq_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    void startGauges() { if (!gaugeTh_.joinable()) gaugeTh_ = std::thread([this] { gaugeLoop(); }); gaugeReq_ = true; }
+
+    // ------------------------------------------------ logbook and evaluation
+    void startReport() {
+        if (repBusy_.load()) return;
+        if (repTh_.joinable()) repTh_.join();
+        repBusy_ = true;
+        const int days = kRepDays[std::clamp(period_, 0, 3)];
+        repTh_ = std::thread([this, days] {
+            const int64_t now = (int64_t)std::time(nullptr);
+            auto v = aislog::visits(days > 0 ? now - (int64_t)days * 86400 : 0, now);
+            auto r = aislog::report(v);
+            std::lock_guard<std::mutex> lk(repMu_);
+            visits_ = std::move(v); rep_ = std::move(r);
+            repBusy_ = false;
+        });
+    }
+    bool periodRow() {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        static const char* const pn[] = {"heute", "7 Tage", "30 Tage", "alles"};
+        ImGui::SetNextItemWidth(100 * dpi);
+        bool ch = ImGui::Combo("##aper", &period_, pn, 4);
+        ImGui::SameLine();
+        if (ImGui::Button(repBusy_.load() ? "rechnet …" : "neu auswerten")) ch = true;
+        return ch;
+    }
+    void logView(float h) {
+        if (periodRow()) startReport();
+        std::lock_guard<std::mutex> lk(repMu_);
+        if (beginTable("##visits", 9, h - ImGui::GetFrameHeightWithSpacing())) {
+            for (const char* c : {"Zeit", "Schiff", "Art", "Richtung", "Länge", "Tiefgang", "Ladung", "Gefahrgut", "Dauer"}) ImGui::TableSetupColumn(c);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableHeadersRow();
+            for (const auto& v : visits_) {
+                ImGui::TableNextRow();
+                char b[48]; const std::time_t tt = (std::time_t)v.start; std::tm l{};
+#ifdef _WIN32
+                localtime_s(&l, &tt);
+#else
+                localtime_r(&tt, &l);
+#endif
+                std::strftime(b, sizeof b, "%d.%m. %H:%M", &l);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(b);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(v.name.empty() ? std::to_string(v.mmsi).c_str() : v.name.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(v.type.c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(v.dir == 1 ? "zu Berg" : v.dir == -1 ? "zu Tal" : "–");
+                ImGui::TableNextColumn(); if (v.lengthM > 0) ImGui::Text("%.0f m", v.lengthM);
+                ImGui::TableNextColumn(); if (v.draughtM > 0) ImGui::Text("%.2f m", v.draughtM);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(v.loaded == 1 ? "beladen" : v.loaded == 0 ? "leer" : "");
+                ImGui::TableNextColumn(); if (v.cones > 0) ImGui::TextColored(col::v(col::warn), "%s", conesDe(v.cones).c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(ago((double)(v.end - v.start)).c_str());
+            }
+            ImGui::EndTable();
+        }
+        if (visits_.empty()) hint(repBusy_.load() ? "wertet aus …" : "Noch keine Besuche. Ein Besuch endet, wenn ein Schiff 20 Minuten nicht mehr gehört wurde.");
+    }
+    void reportView(float h) {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
+        if (periodRow()) startReport();
+        std::lock_guard<std::mutex> lk(repMu_);
+        const aislog::Report& r = rep_;
+        ImGui::Text("%d Besuche von %d Schiffen  ·  zu Berg %d, zu Tal %d  ·  beladen %d, leer %d  ·  mit Gefahrgut %d", r.visits, r.ships, r.up, r.down, r.loaded, r.empty, r.hazard);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        // busy hours and weekdays
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float W = ImGui::GetContentRegionAvail().x, bh = 70 * dpi;
+        dl->AddText(p, col::faint, "Tageszeit 0–23 Uhr");
+        int mx = 1; for (int c : r.hours) mx = std::max(mx, c);
+        for (int i = 0; i < 24; i++) { const float x = p.x + i * (W * 0.6f / 24), y = p.y + 16 * dpi + bh, hh = bh * r.hours[(size_t)i] / (float)mx; dl->AddRectFilled(ImVec2(x + 1, y - hh), ImVec2(x + W * 0.6f / 24 - 1, y), col::sigAudio, 1); }
+        const float x2 = p.x + W * 0.64f;
+        dl->AddText(ImVec2(x2, p.y), col::faint, "Wochentag");
+        static const char* const wd[7] = {"Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"};
+        int mw = 1; for (int c : r.weekdays) mw = std::max(mw, c);
+        for (int i = 0; i < 7; i++) {
+            const float x = x2 + i * (W * 0.34f / 7), y = p.y + 16 * dpi + bh, hh = bh * r.weekdays[(size_t)i] / (float)mw;
+            dl->AddRectFilled(ImVec2(x + 2, y - hh), ImVec2(x + W * 0.34f / 7 - 2, y), col::sigIq, 1);
+            dl->AddText(ImVec2(x + 4, y + 2), col::dim, wd[i]);
+        }
+        ImGui::Dummy(ImVec2(W, bh + 36 * dpi));
+        ui::heading("Rekorde");
+        auto rec = [](const char* what, const aislog::Visit& v, const std::string& val) { if (v.mmsi) ImGui::Text("%s: %s – %s", what, val.c_str(), v.name.empty() ? std::to_string(v.mmsi).c_str() : v.name.c_str()); };
+        char b[48];
+        std::snprintf(b, sizeof b, "%.0f m", r.longest.lengthM); rec("längstes Schiff", r.longest, b);
+        std::snprintf(b, sizeof b, "%.2f m", r.deepest.draughtM); rec("größter Tiefgang", r.deepest, b);
+        std::snprintf(b, sizeof b, "%.1f km/h", r.fastest.maxSogKn * 1.852); rec("schnellstes", r.fastest, b);
+        ui::heading("Stammgäste");
+        if (beginTable("##reg", 2, std::max(60.f, h - (ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y) - 8 * dpi))) {
+            ImGui::TableSetupColumn("Schiff"); ImGui::TableSetupColumn("Besuche");
+            ImGui::TableHeadersRow();
+            for (const auto& g : r.regulars) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextUnformatted(g.first.c_str()); ImGui::TableNextColumn(); ImGui::Text("%d", g.second); }
+            ImGui::EndTable();
+        }
+    }
+
     void settings(bool& ch) override {
+        const float dpi = ImGui::GetStyle().FontScaleDpi;
         ui::heading("Einstellungen");
         static const char* const pn[] = {"162,000"};
         static const double pf[] = {162.0e6};
         ch |= freqRow(pn, pf, 1);
         ImGui::SameLine(); ui::help("Die Mitte zwischen den beiden AIS-Kanälen 161,975 und 162,025 MHz; beide werden gleichzeitig gelesen.");
-        hint("Stick auf etwa 162 MHz (z. B. 162,0 MHz, 2,4 MS/s). Empfang an der Küste und an großen Flüssen (Rhein, Elbe, Donau), mit einer Antenne für 2 m / Seefunk.");
+        if (ui::sliderF("Fließrichtung", "##flow", &flow_, 0.f, 359.f, "%.0f°")) { aislog::setFlow(flow_); ch = true; }
+        ImGui::SameLine(); ui::help("Wohin der Rhein hier fließt (0° = Norden, 315° = Nordwesten). Daraus wird „zu Berg“ (stromauf) und „zu Tal“ (stromab). "
+                                    "Oberrhein bei Karlsruhe etwa 0–20°, Mittelrhein etwa 315°, Niederrhein etwa 320°.");
+        ui::label("eigener Standort");
+        if (ui::toggle("##home", &homeOn_)) { aislog::setHome(homeOn_, lat_, lon_); mapCentred_ = false; ch = true; }
+        if (homeOn_) {
+            ImGui::SameLine(); ImGui::SetNextItemWidth(100 * dpi);
+            bool c = ImGui::InputDouble("##lat", &lat_, 0, 0, "%.4f°");
+            ImGui::SameLine(); ImGui::SetNextItemWidth(100 * dpi);
+            c |= ImGui::InputDouble("##lon", &lon_, 0, 0, "%.4f°");
+            if (c) { aislog::setHome(true, lat_, lon_); ch = true; }
+        }
+        ui::label("Karte aus dem Internet");
+        bool on = map::online();
+        if (ui::toggle("##online", &on)) { map::setOnline(on); ch = true; }
+        ui::label("Logbuch schreiben");
+        bool lo = logOn_.load();
+        if (ui::toggle("##log", &lo)) { logOn_ = lo; ch = true; }
+        ImGui::SameLine(); ui::help("Jeder Besuch eines Schiffs (Zeit, Richtung, Tiefgang, Ladung, Gefahrgut) kommt in eine Monatsdatei im Ordner Schiffe.");
+        if (gOpenFolder) { ImGui::SameLine(); if (ImGui::SmallButton("Ordner")) gOpenFolder(aislog::dir()); }
+        ui::label("Pegel aus dem Internet");
+        {
+            std::lock_guard<std::mutex> lk(gMu_);
+            if (ui::toggle("##pegel", &pegelOn_)) { ch = true; }
+            ImGui::SameLine(); ui::help("Wasserstand von PEGELONLINE (Wasserstraßen- und Schifffahrtsverwaltung des Bundes, freie Daten), alle 15 Minuten. Nur die Pegelliste wird abgefragt – nicht, was empfangen wird.");
+            if (pegelOn_) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
+                ImGui::SetNextItemWidth(200 * dpi);
+                if (ImGui::BeginCombo("##gauge", gaugeName_.empty() ? "Pegel wählen" : gaugeName_.c_str())) {
+                    if (gauges_.empty()) ImGui::TextDisabled("lädt die Pegelliste …");
+                    for (const auto& g : gauges_) {
+                        char b[96]; std::snprintf(b, sizeof b, "%s (Rhein-km %.0f)", g.name.c_str(), g.km);
+                        if (ImGui::Selectable(b, g.name == gaugeName_)) { gaugeName_ = g.name; gaugeCm_ = g.levelCm; trendKnown_ = false; gaugeReq_ = true; ch = true; }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+        }
+        if (pegelOn_) startGauges();
+        hint("Stick auf etwa 162 MHz (z. B. 162,0 MHz, 2,4 MS/s). Binnenschiffe senden Inland-AIS: ENI, Länge, Tiefgang, beladen/leer und blaue Kegel (Gefahrgut).");
     }
     std::string saveText() override {
         std::lock_guard<std::mutex> lk(mu_);
         if (tel_.vessels.empty()) return {};
-        std::string s = "MMSI;Name;Rufzeichen;Art;Status;Breite;Laenge;Fahrt_kn;Kurs;Ziel\n";
+        std::string s = "MMSI;ENI;Name;Rufzeichen;Art;Laenge_m;Tiefgang_m;Ladung;Gefahrgut;Status;Breite;Laenge;Fahrt_kmh;Kurs;Richtung;Ziel\n";
         for (const auto& v : tel_.vessels) {
-            char b[400];
-            std::snprintf(b, sizeof b, "%u;%s;%s;%s;%s;%s;%s;%s;%s;%s\n", v.mmsi, csvQ(v.name).c_str(), csvQ(v.callsign).c_str(), shipTypeDe(v.shipType, v.cls).c_str(), navStatusDe(v.navStatus),
-                          v.hasPos ? std::to_string(v.lat).c_str() : "", v.hasPos ? std::to_string(v.lon).c_str() : "", v.sog >= 0 ? std::to_string(v.sog).c_str() : "",
-                          v.cog >= 0 ? std::to_string(v.cog).c_str() : "", csvQ(v.destination).c_str());
+            const Row r = row(v);
+            char b[600];
+            std::snprintf(b, sizeof b, "%u;%s;%s;%s;%s;%.0f;%.2f;%s;%s;%s;%s;%s;%s;%s;%s;%s\n", v.mmsi, r.eni.c_str(), csvQ(v.name).c_str(), csvQ(v.callsign).c_str(), csvQ(r.type).c_str(), r.lengthM, r.draughtM,
+                          r.load.c_str(), r.cones.c_str(), navStatusDe(v.navStatus), v.hasPos ? std::to_string(v.lat).c_str() : "", v.hasPos ? std::to_string(v.lon).c_str() : "",
+                          v.sog >= 0 ? std::to_string(v.sog * 1.852).c_str() : "", v.cog >= 0 ? std::to_string(v.cog).c_str() : "", r.dir.c_str(), csvQ(v.destination).c_str());
             s += b;
         }
         return s;
     }
     void clearAll() override { clearReq_.store(true); }
-    std::string status() const override { std::lock_guard<std::mutex> lk(mu_); char t[64]; std::snprintf(t, sizeof t, "%u Stationen", tel_.vesselCount); return t; }
-    std::vector<Field> fields() override { return chanFields(); }
+    std::string status() const override {
+        std::lock_guard<std::mutex> lk(mu_);
+        char t[96];
+        int barges = 0;
+        for (const auto& kv : inland_) if (kv.second.loaded >= 0 || !kv.second.eni.empty()) barges++;
+        if (barges) std::snprintf(t, sizeof t, "%u Stationen  ·  %d Binnenschiffe", tel_.vesselCount, barges);
+        else std::snprintf(t, sizeof t, "%u Stationen", tel_.vesselCount);
+        return t;
+    }
+    std::vector<Field> fields() override {
+        auto v = chanFields();
+        v.push_back(fieldFloat("fliessrichtung", flow_, 0.f, 359.f));
+        v.push_back(fieldBool("standort", homeOn_));
+        v.push_back({"breite", [this] { return std::to_string(lat_); }, [this](const std::string& x) { lat_ = std::atof(x.c_str()); }});
+        v.push_back({"laenge", [this] { return std::to_string(lon_); }, [this](const std::string& x) { lon_ = std::atof(x.c_str()); }});
+        v.push_back(fieldAtomicBool("logbuch", logOn_));
+        v.push_back(fieldBool("pegel", pegelOn_));
+        v.push_back(fieldString("pegel_name", gaugeName_));
+        v.push_back(fieldInt("reiter", tab_, 0, 3));
+        v.push_back(fieldInt("zeitraum", period_, 0, 3));
+        return v;
+    }
+    void applySettings() override {
+        aislog::setFlow(flow_);
+        aislog::setHome(homeOn_, lat_, lon_);
+        if (pegelOn_) startGauges();
+    }
     std::string testText() {
         std::lock_guard<std::mutex> lk(mu_);
         std::string s;
-        for (const auto& v : tel_.vessels) { char b[200]; std::snprintf(b, sizeof b, "%u|%s|%d|%.4f|%.4f\n", v.mmsi, v.name.c_str(), v.hasPos, v.lat, v.lon); s += b; }
+        for (const auto& v : tel_.vessels) {
+            const Row r = row(v);
+            char b[300]; std::snprintf(b, sizeof b, "%u|%s|%d|%.4f|%.4f|%s|%s|%s|%s\n", v.mmsi, v.name.c_str(), v.hasPos, v.lat, v.lon, r.type.c_str(), r.load.c_str(), r.cones.c_str(), r.eni.c_str());
+            s += b;
+        }
         return s;
     }
 private:
+    static constexpr int kRepDays[4] = {1, 7, 30, 0};
     dect2::AisReceiver rx_;
     uint64_t seq_ = 0;
     dect2::AisTelemetry tel_;
-    std::atomic<bool> clearReq_{false};
+    std::atomic<bool> clearReq_{false}, logOn_{true}, quit_{false}, gaugeReq_{false}, repBusy_{false};
+    std::map<uint32_t, InlandData> inland_;
+    std::map<uint32_t, uint32_t> msgs_;
+    uint32_t sel_ = 0;
+    int tab_ = 0, period_ = 1;
+    float flow_ = 0;
+    bool homeOn_ = false, mapCentred_ = false, pegelOn_ = false;
+    double lat_ = 0, lon_ = 0;
+    map::View view_;
+    std::thread gaugeTh_, repTh_;
+    std::mutex gMu_, repMu_;
+    std::vector<aislog::Gauge> gauges_;
+    std::string gaugeName_ = "KAUB", gaugeErr_, gaugeTime_;
+    double gaugeCm_ = -1, gaugeKaub_ = -1;
+    int trend_ = 0;
+    bool trendKnown_ = false;
+    std::vector<aislog::Visit> visits_;
+    aislog::Report rep_;
 };
 
 // ================================================================ APRS

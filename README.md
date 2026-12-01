@@ -241,6 +241,13 @@ Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
   Sensoren-Modul). Dazu auf dem Pi einmal den Helfer einrichten: Ordner `Pi-Helfer` aus dem Download (oder `pi/` im Repository) auf den
   Pi kopieren, dort `sudo sh install.sh`. Der Helfer schaltet readsb und rtl_433 um und schickt die Sensoren auf Port 30433.
 
+**AIS am Rhein**
+- **Schiffe:** zusätzlich zu AIS die Inland-AIS-Daten der Binnenschiffe: Art (ERI, z. B. Motortankschiff), ENI, Länge × Breite,
+  Tiefgang, beladen/leer, blaue Kegel (Gefahrgut), dazu „zu Berg“ / „zu Tal“ aus Kurs und der eingestellten Fließrichtung.
+- **Rhein-Karte:** Schiffe als Pfeile mit Spur, Farbe nach Ladung (blau beladen, grün leer, orange Gefahrgut); Klick zeigt die Daten.
+- **Logbuch und Auswertung:** jeder Besuch (Zeit, Richtung, Tiefgang, Ladung, Gefahrgut); Stammgäste, Tageszeiten, Wochentage, Rekorde.
+- **Pegel:** Wasserstand eines wählbaren Rheinpegels und des Richtpegels Kaub von PEGELONLINE (freie Daten der WSV), mit Trend.
+
 **Sprache sauber machen – Vorher/Nachher**
 - **Sprachentrauscher (DeepFilterNet):** KI-Rauschunterdrückung (DeepFilterNet 3). Braucht `df.dll` und `DeepFilterNet3_onnx.tar.gz`
   neben `Signalwerk.exe` (liegen im Download bei). Das Modell lädt beim Start im Hintergrund; bis dahin geht der Ton unverändert durch.
