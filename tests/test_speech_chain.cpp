@@ -91,7 +91,7 @@ int main() {
             else std::printf("test_speech_chain: DeepFilterNet übersprungen (%s)\n", why.c_str());
         } else {
             deepFilterTestSet(df, false, 100.f);
-            const float in = rmsDb(run(df, 0.1, 0.1, [&](long) { return 0.05f * nd(g); }));
+            const float in = 20.f * std::log10(0.05f);   // the RMS of the noise going in
             const auto out = run(df, 3.0, 1.0, [&](long) { return 0.05f * nd(g); });
             const float o = rmsDb(out);
             CHECK(in - o > 15.f, "DeepFilterNet takes white noise down by %.1f dB (want > 15)", in - o);
