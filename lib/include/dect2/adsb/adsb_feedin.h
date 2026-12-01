@@ -47,7 +47,7 @@ class AdsbFeedIn {
 public:
     // Called from the connection threads. frame: a Beast frame (112 or 56 bits); update: an SBS line. src is 1 for the first source.
     struct Sink {
-        std::function<void(int src, const uint8_t* bytes, int bits)> frame;
+        std::function<void(int src, const uint8_t* bytes, int bits, int signal)> frame;   // signal: Beast's RSSI byte (-1: none) — Signalwerk keeps it for the evaluations
         std::function<void(int src, const AdsbExtUpdate& u)> update;
     };
     AdsbFeedIn();

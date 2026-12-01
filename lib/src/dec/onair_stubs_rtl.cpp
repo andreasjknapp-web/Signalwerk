@@ -58,14 +58,6 @@ void IncidentBoard::onAis(const AisVessel&, double) {}
 void incidentFlush(const std::function<void(const std::string&)>&) {}
 }  // namespace marine
 
-// external ADS-B sources (network): none
-struct AdsbFeedIn::Impl {};
-AdsbFeedIn::AdsbFeedIn() {}
-AdsbFeedIn::~AdsbFeedIn() {}
-void AdsbFeedIn::setSink(Sink) {}
-void AdsbFeedIn::setSources(const std::vector<std::string>&, bool) {}
-std::vector<AdsbSourceInfo> AdsbFeedIn::info() const { return {}; }
-void AdsbFeedIn::stop() {}
 
 // satellite AIS (orbit prediction): not used on the ground
 bool Sgp4::init(const Tle&) { return false; }

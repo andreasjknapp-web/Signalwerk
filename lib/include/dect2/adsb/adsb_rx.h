@@ -26,6 +26,7 @@ public:
     bool ready() const;                                  // false when the input rate is too low for this mode
     void reset();                                        // after a retune: forget the signal, drop queued output (the aircraft stay)
     void feed(const cf32* x, size_t n);
+    void idleTick();                                     // Signalwerk: call a few times a second; when no IQ comes, the clock follows the computer's (network sources only)
     bool telemetry(AdsbTelemetry& out, uint64_t lastSeq);
     void setLogCallback(std::function<void(const std::string&)> cb);   // events for the log pane; may be called from the receiver thread
 

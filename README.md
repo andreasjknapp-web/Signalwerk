@@ -97,6 +97,26 @@ Frequenz per Klick. Liegt die Frequenz nicht im IQ-Band, meldet das Modul es (ro
 
 „Speichern“ legt eine CSV- bzw. Textdatei in `Dokumente\Signalwerk\Decoder` ab.
 
+### ADS-B-Empfänger im Netz (z. B. Raspberry Pi mit RTL-Stick)
+
+Ein Raspberry Pi (ab Pi 3) mit RTL-SDR-Stick und 1090-MHz-Antenne an einem guten Platz (Dachboden, Fenster) dekodiert selbst mit
+**readsb** und schickt die fertigen Nachrichten über WLAN – nur wenige kB/s. Auf dem Pi:
+
+```
+sudo bash -c "$(wget -O - https://github.com/wiedehopf/adsb-scripts/raw/master/readsb-install.sh)"
+sudo readsb-set-location 50.03 8.57      # eigener Standort: Breite, Länge
+sudo readsb-gain auto                    # oder eine feste Verstärkung, z. B. 43.9
+sudo reboot
+```
+
+In Signalwerk beim ADS-B-Modul unter Einstellungen **Empfänger im Netz** z. B. `adsb-pi.local:30005` (Beast) eintragen – mehrere
+durch Komma; SBS auf Port 30003 geht auch. Das Modul braucht dann keinen eigenen Stick; Karte, Tabelle, Verlauf und Auswertungen
+laufen wie gewohnt, der Signalpegel kommt aus dem Beast-Strom mit. Aus Sicherheitsgründen nur Adressen im eigenen Netz, außer
+„auch außerhalb des Heimnetzes“ ist an. Auf dem Pi gibt es zusätzlich tar1090 im Browser: `http://adsb-pi.local/tar1090`.
+
+Das rohe IQ per rtl_tcp zu schicken (SDR-Modul, Quelle rtl_tcp) geht auch, braucht für ADS-B aber rund 38 Mbit/s – zu viel für das
+WLAN eines Pi 3.
+
 ### ADS-B nach dem Vorbild von tar1090
 
 Aus [tar1090](https://github.com/wiedehopf/tar1090) übernommen, was mit einem Stick an einem Standort wirklich hilft:

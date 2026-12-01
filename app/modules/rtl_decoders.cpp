@@ -338,7 +338,30 @@ public:
         static bool dbStarted = false;   // the aircraft database: read once in the background when it is on this computer
         if (!dbStarted) { dbStarted = true; adsbx::db::loadAsync(); }
     }
+    // the network sources; a small thread keeps the clock and the table going when no stick is connected in front
+    void applyNet() {
+        std::vector<std::string> v;
+        std::string cur;
+        for (char c : netList_ + ",") {
+            if (c == ',' || c == ';' || c == ' ') { if (!cur.empty()) v.push_back(cur); cur.clear(); }
+            else cur += c;
+        }
+        rx_.setExternalSources(v, netAny_);
+        if (!v.empty() && !netTh_.joinable()) {
+            netQuit_ = false;
+            netTh_ = std::thread([this] {
+                while (!netQuit_.load()) {
+                    rx_.idleTick();
+                    { std::lock_guard<std::mutex> lk(decMu_); poll(); }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                }
+            });
+        }
+    }
     ~AdsbModule() override {
+        netQuit_ = true;
+        if (netTh_.joinable()) netTh_.join();
+        rx_.setExternalSources({}, false);
         stopWorker();
         if (histThread_.joinable()) histThread_.join();
         if (repThread_.joinable()) repThread_.join();
@@ -1509,6 +1532,26 @@ public:
         bool on = map::online();
         if (ui::toggle("##online", &on)) { map::setOnline(on); online_ = on; ch = true; }
         ImGui::SameLine(); ui::help("Lädt Kartenkacheln von OpenStreetMap und speichert sie auf dem Rechner. Der Kartenserver sieht nur, welchen Ausschnitt du ansiehst – nicht, was empfangen wird. Aus: nur schon gespeicherte Kacheln und ein grober Weltumriss.");
+        // receivers on the network (a Raspberry Pi with readsb, dump1090, another computer): Beast on port 30005 or SBS on 30003
+        ui::label("Empfänger im Netz");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputTextWithHint("##net", "raspberrypi.local:30005", netBuf_, sizeof netBuf_, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) {
+            netList_ = netBuf_;
+            applyNet();
+            ch = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adresse:Port, mehrere durch Komma. Beast (readsb/dump1090 Port 30005) oder SBS (Port 30003).");
+        ui::label("auch außerhalb des Heimnetzes");
+        if (ui::toggle("##netany", &netAny_)) { applyNet(); ch = true; }
+        ImGui::SameLine(); ui::help("Aus Sicherheitsgründen verbindet sich Signalwerk sonst nur mit Adressen im eigenen Netz (192.168.x.x, *.local …).");
+        for (size_t i = 1; i < tel_.sources.size(); i++) {
+            const auto& so = tel_.sources[i];
+            const ImU32 c = so.state == 1 ? col::good : so.error.empty() ? col::warn : col::bad;
+            ImGui::TextColored(col::v(c), "●");
+            ImGui::SameLine();
+            if (so.state == 1) ImGui::Text("%s  ·  %s  ·  %llu Nachrichten  ·  %u Flugzeuge", so.name.c_str(), so.format.empty() ? "verbunden" : so.format.c_str(), (unsigned long long)so.msgs, so.aircraft);
+            else ImGui::Text("%s  ·  %s", so.name.c_str(), so.error.empty() ? "verbindet …" : so.error.c_str());
+        }
         ui::label("Flugzeug-Datenbank");
         ImGui::BeginDisabled(adsbx::db::busy());
         if (ImGui::Button(adsbx::db::count() ? "aktualisieren" : "laden (≈ 9 MB)")) adsbx::db::downloadAsync();
@@ -1567,10 +1610,16 @@ public:
         v.push_back(fieldInt("verlauf_ansicht", histMode_, 0, 1));
         v.push_back(fieldInt("verlauf_zeitraum", histRange_, 0, 5));
         v.push_back(fieldInt("auswertung_zeitraum", repRange_, 0, 4));
+        v.push_back(fieldString("netz_empfaenger", netList_));
+        v.push_back(fieldBool("netz_ueberall", netAny_));
         v.push_back({"auswertung_reiter", [this] { return std::to_string(repTab_); }, [this](const std::string& x) { try { repTab_ = repTabReq_ = std::clamp(std::stoi(x), 0, 3); } catch (...) {} }});
         return v;
     }
-    void applySettings() override { refReq_.store(true); map::setOnline(online_); mapCentred_ = false; adsbx::hist::setOn(histOn_); }
+    void applySettings() override {
+        refReq_.store(true); map::setOnline(online_); mapCentred_ = false; adsbx::hist::setOn(histOn_);
+        std::snprintf(netBuf_, sizeof netBuf_, "%s", netList_.c_str());
+        applyNet();
+    }
     std::string testText() {
         std::lock_guard<std::mutex> lk(mu_);
         std::string s;
@@ -1618,6 +1667,12 @@ private:
     std::shared_ptr<adsbx::Report> report_;
     int repRange_ = 0, repBand_ = 0, repTab_ = 0, repTabReq_ = 0;
     bool wideTab_ = false;
+    // receivers on the network
+    std::string netList_;
+    char netBuf_[256] = {};
+    bool netAny_ = false;
+    std::thread netTh_;
+    std::atomic<bool> netQuit_{false};
     char logSearch_[48] = {};
 };
 

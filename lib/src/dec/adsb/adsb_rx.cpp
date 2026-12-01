@@ -43,7 +43,7 @@ struct AdsbReceiver::Impl {
     uint64_t preambles = 0;
 
     // another receiver's frame: checked here (CRC), then into the same table; the newest message wins
-    void extFrame(int src, const uint8_t* bytes, int bits) {
+    void extFrame(int src, const uint8_t* bytes, int bits, int signal) {
         if (src < 1 || src > 255 || (bits != 112 && bits != 56)) return;
         AdsbFrame f;
         memcpy(f.bytes, bytes, bits / 8);
@@ -54,7 +54,7 @@ struct AdsbReceiver::Impl {
         if (!adsb::decodeMsg(f.bytes, bits, f.msg)) return;
         f.icao = adsb::getBits(f.bytes, 9, 24);
         f.msg.icao = f.icao;
-        f.levelDbfs = -120.f;
+        f.levelDbfs = signal > 0 ? (float)(20.0 * std::log10(signal / 255.0)) : -120.f;   // Beast: the RSSI byte is 255 × the amplitude
         std::lock_guard<std::mutex> lk(mu);
         f.timeSec = now;
         tracker.apply(f, (uint8_t)src);
@@ -64,6 +64,7 @@ struct AdsbReceiver::Impl {
         std::lock_guard<std::mutex> lk(mu);
         tracker.applyExternal(u, (uint8_t)src, now);
     }
+    int64_t lastIdleNs = 0;
     AdsbFeedIn feedIn;                   // last: it stops its threads first
 
     void say(const std::string& s) {
@@ -125,7 +126,7 @@ AdsbReceiver::~AdsbReceiver() { p_->feedIn.stop(); }
 void AdsbReceiver::setExternalSources(const std::vector<std::string>& hostPorts, bool allowNonLan) {
     Impl* p = p_.get();
     AdsbFeedIn::Sink sk;
-    sk.frame = [p](int src, const uint8_t* b, int bits) { p->extFrame(src, b, bits); };
+    sk.frame = [p](int src, const uint8_t* b, int bits, int signal) { p->extFrame(src, b, bits, signal); };
     sk.update = [p](int src, const AdsbExtUpdate& u) { p->extUpdate(src, u); };
     p->feedIn.setSink(std::move(sk));
     p->feedIn.setSources(hostPorts, allowNonLan);
@@ -193,6 +194,24 @@ void AdsbReceiver::feed(const cf32* x, size_t n) {
             p.loadWall = p.loadSig = 0;
         }
     }
+    const double t = p.demod.timeSec();
+    while (t >= p.nextReport) {
+        p.report(p.nextReport);
+        p.nextReport += 0.25;
+    }
+}
+
+// Signalwerk: no IQ coming (only receivers on the network): the clock runs on the computer's time, so ages, expiry and the reports work
+void AdsbReceiver::idleTick() {
+    Impl& p = *p_;
+    const int64_t n = steadyNow(), last = p.lastFeedNs.load(std::memory_order_relaxed);
+    if (last > 0 && n - last < 300000000) { p.lastIdleNs = 0; return; }   // IQ is flowing: feed() keeps the time
+    if (p.rate.load() <= 0) configure(adsbTuning().minSampleRate);
+    if (p.lastIdleNs == 0) { p.lastIdleNs = n; return; }
+    const double dt = (double)(n - std::max(p.lastIdleNs, last)) * 1e-9;
+    p.lastIdleNs = n;
+    if (dt <= 0) return;
+    p.demod.advance(dt);
     const double t = p.demod.timeSec();
     while (t >= p.nextReport) {
         p.report(p.nextReport);
