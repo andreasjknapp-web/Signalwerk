@@ -214,6 +214,17 @@ Verkabelung wird außerdem automatisch gesichert.
 
 Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
 
+**Sprache sauber machen – Vorher/Nachher**
+- **Sprachentrauscher (DeepFilterNet):** KI-Rauschunterdrückung (DeepFilterNet 3). Braucht `df.dll` und `DeepFilterNet3_onnx.tar.gz`
+  neben `Signalwerk.exe` (liegen im Download bei). Das Modell lädt beim Start im Hintergrund; bis dahin geht der Ton unverändert durch.
+  **Automatisch** (Standard): die Stärke richtet sich nach dem gemessenen Störabstand – starkes Signal wird kaum angefasst, schwaches
+  bis zur eingestellten **Höchsten Dämpfung** (6–100 dB, 100 = unbegrenzt) entrauscht. Die Karte zeigt Störabstand und Rechenlast.
+- **Sprachprozessor** (ans Ende der Kette, vor den Lautsprecher): Hochpass gegen Brummen, Präsenz-Anhebung bei 2 kHz für
+  Verständlichkeit, Pausen-Absenkung unter dem selbst gemessenen Rauschboden, Verdichtung (gleich laute Stationen) und ein Begrenzer
+  bei −1 dBFS.
+- **Vorher/Nachher (F2):** oben in der Leiste – schaltet alle Klangfilter (Klangbereinigung, Lautstärke, WDSP-Rauschminderung,
+  DeepFilterNet, Sprachprozessor) auf einmal aus und wieder ein, ohne die Einstellungen anzufassen. Die Karten zeigen dann „Vorher: aus“.
+
 ## Bauen
 
 CMake 3.20+, ein C++20-Compiler (Visual Studio 2022 oder neuer) und Rust (cargo/rustc ab 1.70, z. B. über rustup) für OnAirs
@@ -245,3 +256,5 @@ Der RTL-SDR-Blog-Treiber steht unter GPL-2.0-or-later, libusb unter LGPL-2.1-or-
 RNNoise steht unter BSD-3-Clause, Dear ImGui unter MIT, miniaudio unter MIT-0 / Public Domain, die Schriften Inter und JetBrains Mono
 unter der SIL Open Font License 1.1. Die Flaggen stammen aus flag-icons (MIT, `third_party/flag-icons`), gezeichnet mit nanosvg
 (zlib, `third_party/nanosvg`, nur für das Werkzeug `tools/make_flags.cpp`). WDSP (Warren Pratt, NR0V) steht unter GPL-3.0.
+DeepFilterNet (Hendrik Schröter, github.com/Rikorose/DeepFilterNet) steht unter MIT / Apache-2.0; `df.dll` wird im Build aus
+einem festen Stand gebaut und mit dem Modell DeepFilterNet3 beigelegt (Lizenztexte im Ordner `Lizenzen`).

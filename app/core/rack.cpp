@@ -213,7 +213,7 @@ void Rack::processBlock() {
     std::lock_guard<std::mutex> lk(mu_);
     for (Node* n : order_) {
         Module* m = n->mod.get();
-        if (m->bypass.load(std::memory_order_relaxed) && m->canBypass() && n->nOut > 0) {
+        if ((m->bypass.load(std::memory_order_relaxed) || m->abBypass.load(std::memory_order_relaxed)) && m->canBypass() && n->nOut > 0) {
             const Signal* s = n->in.empty() || !n->in[0] ? &silence_ : n->in[0];
             n->outs[0].copyFrom(*s);
             for (size_t o = 1; o < n->nOut; o++) { std::fill(n->outs[o].audio.begin(), n->outs[o].audio.end(), 0.f); n->outs[o].iq.clear(); n->outs[o].silent = true; }

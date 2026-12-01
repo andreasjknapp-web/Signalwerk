@@ -306,3 +306,19 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 - Militär-Adressbereiche: die Liste aus tar1090-db (`ranges.json`); Datenbank-Format und dbFlags (Militär, interessant, PIA, LADD) wie readsb.
 - Die Datenbank selbst (tar1090-db, Mictronics) wird nicht mitgeliefert, sondern auf Knopfdruck geladen.
 - Flaggen: flag-icons (MIT) als Atlas `app/assets/flags.png`, erzeugt mit `tools/make_flags.cpp`.
+
+## Vorrang-Paket: Sprache sauber machen (01.12.2026)
+
+### Neu
+- **Sprachentrauscher (DeepFilterNet 3):** C-Schnittstelle von DeepFilterNet (Stand 7b14b89), zur Laufzeit geladen (`df.dll`), im
+  Windows-Build aus dem Quelltext gebaut. Fehlt die Bibliothek, meldet das Modul es klar und lässt den Ton durch.
+- **Automatische Filterstärke:** Dämpfungsgrenze = 6 dB + (Höchstwert − 6 dB) · (25 dB − Störabstand) / 20 dB, Störabstand aus
+  DeepFilterNet selbst, geglättet.
+- **Sprachprozessor:** Hochpass → Präsenz (2 kHz) → Pausen-Absenkung unter dem Rauschboden (kleinster Blockpegel der letzten 2 s)
+  → Verdichter (weiches Knie) → Begrenzer −1 dBFS.
+- **Vorher/Nachher-Taste (F2):** umgeht alle Klangfilter gemeinsam, ohne die gespeicherten Umgehen-Schalter zu ändern.
+- DPDFNet als Vergleichskandidat vorgemerkt (noch nicht eingebaut).
+
+### Prüfung
+- `tests/test_speech_chain.cpp`: Rauschboden ±3 dB, Präsenz-Anhebung ≈ 6 dB, Begrenzer, Vorher/Nachher = Eingang;
+  DeepFilterNet (in der Windows-CI Pflicht): weißes Rauschen > 15 dB gedämpft, 12-dB-Grenze wird eingehalten.

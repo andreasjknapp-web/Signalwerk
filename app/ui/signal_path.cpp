@@ -411,7 +411,7 @@ void RackUi::lanesArea(float w, float h) {
     for (Module* m : rack_.modules()) {
         if (!pos.count(m->id)) continue;
         const ImVec2 a = pos[m->id], b(a.x + cw, a.y + ch);
-        const bool sel = m->id == selected, problem = m->hasProblem(), off = m->bypass.load();
+        const bool sel = m->id == selected, problem = m->hasProblem(), off = m->bypass.load() || m->abBypass.load();
         const ImU32 sc = sigColour(m);
         ImGui::PushID(m->id);
         ImGui::SetCursorScreenPos(a);
@@ -433,7 +433,7 @@ void RackUi::lanesArea(float w, float h) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(on ? "Ein (Klick: umgehen)" : "Umgangen (Klick: einschalten)");
         }
         std::string big, small;
-        splitStatus(off ? "umgangen" : m->status(), big, small);
+        splitStatus(m->abBypass.load() ? "Vorher: aus" : off ? "umgangen" : m->status(), big, small);
         if (RigTarget* rt = off ? nullptr : dynamic_cast<RigTarget*>(m)) {   // receivers and SDRs: the frequency
             small = (std::string(m->typeId()) != "receiver" ? std::string() : rt->rigMode() + "  ·  ") + big + (small.empty() ? "" : "  ·  " + small);
             big = fmtKhz(rt->rigFreq());

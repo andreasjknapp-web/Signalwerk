@@ -38,6 +38,12 @@ IqTunable* iqTunableFor(int moduleId);
 // stage 8: WDSP noise reduction (wdsp_nr.cpp)
 Module* makeWdspNr();
 void wdspTestSet(Module* m, bool nr2, bool nr1, bool anf, int agc);   // tests
+// Vorrang (1.12.2026): DeepFilterNet and the speech processor
+Module* makeDeepFilter();
+bool deepFilterTestReady(Module* m, int ms, std::string* why);   // tests: waits for the model; false with the reason when it is missing
+void deepFilterTestSet(Module* m, bool automatic, float limDb);
+Module* makeSpeechProcessor();
+float speechTestFloor(Module* m);
 // stage 8: the frequency scanner (scanner.cpp)
 Module* makeScanner();
 void scannerTestSet(Module* m, int mode, double startKHz, double stopKHz, double stepKHz, const std::string& list, int bwIdx, float sqlDb, float hangS);

@@ -233,6 +233,27 @@ void RackUi::topBar() {
         ImGui::SameLine(0, 18 * dpi);
         if (ImGui::Button("+ Modul")) ImGui::OpenPopup("##add");
     }
+    // the before/after key: all sound filters off at once, to hear what they do (F2)
+    {
+        static const char* const filters[] = {"cleanup", "control", "wdsp_nr", "deepfilter", "sprachprozessor"};
+        int n = 0;
+        for (Module* m : rack_.modules())
+            for (const char* f : filters) if (std::string(m->typeId()) == f) { n++; break; }
+        if (n > 0) {
+            ImGui::SameLine(0, 18 * dpi);
+            if (ImGui::IsKeyPressed(ImGuiKey_F2) && !ImGui::GetIO().WantTextInput) abOff_ = !abOff_;
+            ImGui::PushStyleColor(ImGuiCol_Button, abOff_ ? col::rgb(120, 80, 20) : col::card);
+            ImGui::PushStyleColor(ImGuiCol_Text, abOff_ ? col::rgb(255, 220, 150) : col::text);
+            if (ImGui::Button(abOff_ ? "Vorher (ohne Filter)" : "Nachher (mit Filtern)")) abOff_ = !abOff_;
+            ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vorher/Nachher-Vergleich (F2): schaltet alle %d Klangfilter auf einmal aus und wieder ein.\nGespeicherte Einstellungen bleiben, wie sie sind.", n);
+        } else abOff_ = false;
+        for (Module* m : rack_.modules()) {
+            bool isF = false;
+            for (const char* f : filters) if (std::string(m->typeId()) == f) isF = true;
+            m->abBypass.store(isF && abOff_);
+        }
+    }
     addMenu();
     // chain menu
     if (ImGui::BeginPopup("##chain")) {

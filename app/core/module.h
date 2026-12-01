@@ -103,6 +103,7 @@ public:
 
     // bypass: the rack passes input 0 straight to output 0 (modules with a matching audio in and out)
     std::atomic<bool> bypass{false};
+    std::atomic<bool> abBypass{false};   // the before/after key (stage 9e): the sound filters off for a moment; not saved
     bool canBypass() const;
 
     // position of the box on the canvas (UI)

@@ -13,17 +13,43 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      # DeepFilterNet 3 (MIT/Apache-2.0): its C API as df.dll, built from a fixed commit; the model file comes with the source
+      - name: DeepFilterNet holen
+        shell: bash
+        run: |
+          git clone https://github.com/Rikorose/DeepFilterNet dfn
+          git -C dfn checkout 7b14b895fe7fc42cab72b4a4c1e49c982bd6404b
+      - name: DeepFilterNet-Zwischenspeicher
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            dfn/target
+          key: dfn-windows-7b14b895-1
+      - name: DeepFilterNet bauen
+        shell: bash
+        run: cd dfn && cargo build --release -p deep_filter --features capi --lib
       - name: Konfigurieren
         run: cmake -S . -B build -A x64
       - name: Bauen
         run: cmake --build build --config Release --parallel
       - name: Testen
+        env:
+          SW_DFN_DIR: ${{ github.workspace }}/dfn/target/release
+          SW_DFN_MODEL: ${{ github.workspace }}/dfn/models/DeepFilterNet3_onnx.tar.gz
+          SW_DFN_REQUIRED: "1"
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Paket packen
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path paket/Signalwerk/Lizenzen | Out-Null
           Copy-Item build/Release/Signalwerk.exe paket/Signalwerk/
+          Copy-Item dfn/target/release/df.dll paket/Signalwerk/
+          Copy-Item dfn/models/DeepFilterNet3_onnx.tar.gz paket/Signalwerk/
+          Copy-Item dfn/LICENSE-MIT paket/Signalwerk/Lizenzen/DeepFilterNet-MIT.txt
+          Copy-Item third_party/wdsp/COPYING paket/Signalwerk/Lizenzen/WDSP-GPL3.txt
+          Copy-Item third_party/flag-icons/LICENSE paket/Signalwerk/Lizenzen/flag-icons-MIT.txt
           Copy-Item README.md, CHANGES.md, LICENSE paket/Signalwerk/
           Copy-Item third_party/rnnoise/COPYING paket/Signalwerk/Lizenzen/RNNoise-BSD.txt
           Copy-Item third_party/imgui/LICENSE.txt paket/Signalwerk/Lizenzen/DearImGui-MIT.txt

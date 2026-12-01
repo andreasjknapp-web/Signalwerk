@@ -60,6 +60,7 @@ private:
     int addAnchor_ = 0, menuId_ = 0, pendingRemove_ = 0;
     float freqRight_ = 0;
     double runStart_ = -1;
+    bool abOff_ = false;   // the before/after key: the sound filters off
 
     Rack& rack_;
     AppSettings& s_;
