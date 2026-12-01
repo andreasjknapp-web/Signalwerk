@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# a newer push replaces a run still going: only the newest stand becomes the release (two runs at once trip over each other's release)
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
