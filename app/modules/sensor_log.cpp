@@ -228,7 +228,8 @@ std::vector<Analysis> analyse(int64_t now, int days) {
         std::sort(a.t.begin(), a.t.end());
         // the rhythm: the gaps between transmissions (repeats within 2 s count once), up to 6 hours
         std::vector<float> gaps;
-        for (size_t k = 1; k < a.t.size(); k++) { const int64_t g = a.t[k] - a.t[k - 1]; if (g > 2 && g < 6 * 3600) gaps.push_back((float)g); }
+        int64_t longest = 0;   // the longest pause in the period (a car that comes morning and evening: half a day)
+        for (size_t k = 1; k < a.t.size(); k++) { const int64_t g = a.t[k] - a.t[k - 1]; longest = std::max(longest, g); if (g > 2 && g < 6 * 3600) gaps.push_back((float)g); }
         r.intervalS = gaps.size() >= 3 ? median(gaps) : 0;
         r.snrStick = median(a.snrS);
         r.snrNet = median(a.snrN);
@@ -254,7 +255,10 @@ std::vector<Analysis> analyse(int64_t now, int days) {
         int seenDays = 0, spanDays = (int)std::min<int64_t>(days, std::max<int64_t>(1, (now - std::max(s.first, from)) / 86400 + 1));
         for (int d = 0; d < std::min(30, spanDays); d++) seenDays += r.days[(size_t)d];
         const double quiet = (double)(now - s.last);
-        const double gone = std::max(7200.0, 30.0 * (r.intervalS > 0 ? r.intervalS : 600));
+        // gone: quiet for longer than it ever was before, and at least two hours (a thermometer that sends every minute) –
+        // a sensor that comes and goes (a car, a door bell) is gone only after twice its longest pause and at least two days
+        double gone = std::max(7200.0, 30.0 * (r.intervalS > 0 ? r.intervalS : 600));
+        if (longest > 6 * 3600) gone = std::max(gone, std::max(2.0 * 86400, 2.0 * (double)longest));
         if (now - s.first < 86400) r.group = New;
         else if (quiet > gone && (s.count >= 10 || seenDays >= 2)) r.group = Gone;
         else if (spanDays >= 2 && seenDays >= (int)std::ceil(0.8 * std::min(30, spanDays)) && quiet < gone) r.group = AlwaysThere;

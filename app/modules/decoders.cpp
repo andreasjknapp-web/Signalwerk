@@ -326,8 +326,10 @@ public:
         ImGui::SameLine(); ui::help("Jedes fertige Bild kommt als PNG in den Ordner.");
         ui::label("Ordner");
         ImGui::TextWrapped("%s", dir_.c_str());
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
-        if (gOpenFolder && ImGui::Button("Ordner öffnen")) gOpenFolder(dir_);
+        if (gOpenFolder) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
+            if (ImGui::Button("Ordner öffnen")) gOpenFolder(dir_);
+        }
     }
     std::string status() const override {
         std::lock_guard<std::mutex> lk(mu_);
@@ -438,6 +440,7 @@ public:
         ImGui::Dummy(ImVec2(w, hh));
     }
 
+    void testGallery(const std::string& d, int sel) { dir_ = d; gallery_ = true; galDirty_ = true; pics_ = scanFaxFolder(dir_); galDirty_ = false; sel_ = sel < 0 ? (int)pics_.size() + sel : sel; shown_.clear(); }
     // tests
     dect2::FaxStatus testStatus() { std::lock_guard<std::mutex> lk(mu_); return st_; }
     dect2::FaxImage testImage() { std::lock_guard<std::mutex> lk(mu_); return img_; }
@@ -894,6 +897,7 @@ private:
 }  // namespace
 
 Module* makeFax() { return new FaxModule(); }
+void faxTestGallery(Module* m, const std::string& dir, int sel) { static_cast<FaxModule*>(m)->testGallery(dir, sel); }
 std::vector<std::string> faxTestFilm(const std::string& dir, int sel, bool sameSlot) {
     const auto v = scanFaxFolder(dir);
     std::vector<std::string> r;

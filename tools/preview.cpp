@@ -6,6 +6,10 @@
 #include "core/rack.h"
 #include "modules/modules.h"
 #include "modules/adsb_extra.h"
+#include "modules/sensor_log.h"
+#include "modules/ais_log.h"
+#include "dect2/ais/ais_proto.h"
+#include "stb_image_write.h"
 #include <filesystem>
 #include <ctime>
 #include "dect2/marine/marine_fax.h"
@@ -291,6 +295,131 @@ int main(int argc, char** argv) {
             feed(is, 7, c.rate, 433.92e6 + 250e3, [&](sw::cf32* x, size_t n) { gen.generate(x, n); });
         }
         if (std::string(argv[5]) == "rtlbig") for (auto& f : ai->fields()) if (f.key == "grosses_fenster") f.set("1");
+    }
+    // Paket 10: the new views (argv[6]: wecker, sensoren, ais, aisauswertung, fax)
+    if (argc > 6 && std::string(argv[5]) == "neu") {
+        const std::string what = argv[6];
+        rack.clear();
+        const int64_t now = (int64_t)std::time(nullptr);
+        std::mt19937 g(5);
+        std::uniform_real_distribution<double> u(0, 1);
+        if (what == "wecker") {
+            sw::Module* src = rack.add("iq_test", 30, 50);
+            sw::Module* wk = rack.add("wecker", 275, 50);
+            sw::Module* rx = rack.add("receiver", 520, 50);
+            sw::Module* sp = rack.add("speaker", 765, 50);
+            rack.connect(src->id, 0, wk->id, 0, nullptr);
+            rack.connect(wk->id, 0, rx->id, 0, nullptr);
+            rack.connect(rx->id, 0, sp->id, 0, nullptr);
+            sw::weckerTestSet(wk, "The Buzzer (UVB-76)~4625~1~0~~1|Testsender im Band~7100~0~0~~1|DWD Sturmwarnungen RTTY englisch (DDK 9)~10099.3~1~1~00:00-00:20, 03:00-03:20, 06:00-06:20, 09:00-09:20, 12:00-12:20, 15:00-15:20, 18:00-18:20, 21:00-21:20~1|"
+                                  "DWD Wetterfax 7880 kHz (DDK 3) Bodenvorhersage~7878.1~1~1~05:10-05:25, 07:15-07:30, 18:30-19:15~1|DWD Wetterfax 3855 kHz (DDH 3, nachts besser)~3853.1~1~1~05:10-05:25, 18:30-19:15~0|", 12.f);
+        }
+        if (what == "sensoren") {
+            sw::Module* st = rack.add("rtl_sdr", 30, 50);
+            sw::Module* is = rack.add("ism", 275, 50);
+            rack.connect(st->id, 0, is->id, 0, nullptr);
+            auto rec = [](int64_t t, const char* model, const char* id, const char* kind, float snr, int src, const char* vals) {
+                sw::sensorlog::Obs o; o.wall = t; o.model = model; o.id = id; o.kind = kind; o.snrDb = snr; o.source = src; o.values = vals; sw::sensorlog::record(o);
+            };
+            for (int64_t t = now - 20 * 86400; t <= now; t += 61) rec(t, "Bresser-6in1", "4711", "Weather", 27 + 2 * (float)u(g), 1, "Temperatur 4,6 °C  ·  Feuchte 83 %  ·  Wind 7,2 km/h");
+            for (int64_t t = now - 12 * 86400; t <= now; t += 56) rec(t, "Nexus-TH", "113", "Thermo", 30 + 2 * (float)u(g), 0, "Temperatur 21,4 °C  ·  Feuchte 46 %");
+            for (int64_t t = now - 9 * 86400; t <= now; t += 50) { rec(t, "LaCrosse-TX141THBv2", "42", "Thermo", 11 + 2 * (float)u(g), 0, "Temperatur 3,9 °C  ·  Feuchte 88 %"); if (u(g) < 0.8) rec(t + 1, "LaCrosse-TX141THBv2", "42", "Thermo", 19 + 2 * (float)u(g), 1, "Temperatur 3,9 °C  ·  Feuchte 88 %"); }
+            for (int64_t t = now - 30 * 86400; t <= now - 3 * 86400; t += 300) rec(t, "Acurite-Tower", "9120", "Thermo", 9 + (float)u(g), 1, "Temperatur 6,1 °C");
+            for (int64_t t = now - 6 * 3600; t <= now; t += 33) rec(t, "Oregon-THGR810", "201", "Thermo", 14 + (float)u(g), 1, "Temperatur 5,2 °C  ·  Feuchte 79 %");
+            for (int d = 0; d < 10; d++) for (int k = 0; k < 2; k++) {   // the neighbour's car, morning and evening
+                const int64_t t0 = now - d * 86400 - (k ? 9 : 17) * 3600;
+                for (int i = 0; i < 8; i++) rec(t0 + i * 20, "Renault", "0A41C2", "TPMS", 6 + i * 3.f, 0, "Druck 231 kPa  ·  Temperatur 9 °C");
+            }
+            for (int i = 0; i < 5; i++) rec(now - 2400 + i * 25, "Toyota", "F00B12", "TPMS", 7 + i * 4.f, 0, "Druck 245 kPa");
+            for (int d = 0; d < 14; d++) if (d % 2 == 0) rec(now - d * 86400 - 5 * 3600, "Generic-Remote", "B3D1", "Remote", 22.f, 0, "Taste 1");
+            for (int i = 0; i < 6; i++) { sw::sensorlog::Unknown un; un.wall = now - i * 2900; un.freqHz = 433.92e6 + i * 7e3; un.fsk = i == 4; un.pulses = 48 + i * 6; un.snrDb = 14;
+                un.code = i % 2 ? "OOK PWM  kurz 410 µs, lang 1230 µs, Pause 4100 µs, 24 Bit" : "OOK PPM  kurz 500 µs, lang 1000 µs, Pause 9000 µs, 36 Bit"; sw::sensorlog::recordUnknown(un); }
+            sw::sensorlog::flush();
+            sw::ismTestView(is, 1, 2);
+        }
+        if (what == "ais" || what == "aisauswertung") {
+            sw::Module* st = rack.add("rtl_sdr", 30, 50);
+            sw::Module* ai = rack.add("ais", 275, 50);
+            rack.connect(st->id, 0, ai->id, 0, nullptr);
+            for (auto& f : ai->fields()) { if (f.key == "fliessrichtung") f.set("355"); if (f.key == "standort") f.set("1"); if (f.key == "breite") f.set("49.010"); if (f.key == "laenge") f.set("8.335"); }
+            ai->applySettings();
+            using namespace dect2::ais;
+            auto pos = [](uint32_t mmsi, double lat, double lon, double sog, double cog) {
+                Bits b; putU(b, 0, 6, 1); putU(b, 8, 30, mmsi); putS(b, 42, 8, -128); putU(b, 50, 10, (uint32_t)std::lround(sog * 10)); putU(b, 60, 1, 1);
+                putS(b, 61, 28, (int32_t)std::lround(lon * 600000)); putS(b, 89, 27, (int32_t)std::lround(lat * 600000)); putU(b, 116, 12, (uint32_t)std::lround(cog * 10)); putU(b, 128, 9, (uint32_t)std::lround(cog)); putU(b, 137, 6, 10); putU(b, 149, 19, 0);
+                return b; };
+            auto inl = [](uint32_t mmsi, const char* eni, int len, int eri, int cones, int dr, int load) {
+                Bits b; putU(b, 0, 6, 8); putU(b, 8, 30, mmsi); putU(b, 40, 10, 200); putU(b, 50, 6, 10); putText(b, 56, 48, eni); putU(b, 104, 13, (uint32_t)len); putU(b, 117, 10, 114);
+                putU(b, 127, 14, (uint32_t)eri); putU(b, 141, 3, (uint32_t)cones); putU(b, 144, 11, (uint32_t)dr); putU(b, 155, 2, (uint32_t)load); putU(b, 157, 3, 7); putU(b, 160, 8, 0); return b; };
+            auto stat = [](uint32_t mmsi, const char* name, const char* dest) {
+                Bits b; b.resize(424); putU(b, 0, 6, 5); putU(b, 8, 30, mmsi); putU(b, 38, 2, 0); putText(b, 70, 42, "DA1234"); putText(b, 112, 120, name); putU(b, 232, 8, 79);
+                putU(b, 240, 9, 80); putU(b, 249, 9, 30); putU(b, 258, 6, 6); putU(b, 264, 6, 5); putText(b, 302, 120, dest); return b; };
+            struct Sh { uint32_t mmsi; const char* name; const char* dest; const char* eni; int len, eri, cones, dr, load; double lat, lon, sog, cog; };
+            const Sh ships[] = {{211234560, "MARIA THERESA", "BASEL", "04801230", 1350, 8020, 2, 280, 2, 48.985, 8.333, 8.5, 178},
+                                {244660001, "VERTROUWEN", "ROTTERDAM", "02331234", 1100, 8010, 0, 120, 1, 49.030, 8.318, 13.0, 352},
+                                {211567890, "RHEINGOLD", "DUISBURG", "04806677", 1100, 8030, 0, 250, 2, 49.055, 8.306, 12.5, 348},
+                                {269057001, "SWISS PEARL", "BASEL", "07001123", 1350, 8443, 0, 160, 0, 48.970, 8.338, 9.5, 182},
+                                {244710222, "ANNA", "KARLSRUHE", "02335501", 860, 8010, 0, 210, 2, 49.018, 8.322, 0.0, 0},
+                                {211998877, "GAS ONE", "LUDWIGSHAFEN", "04807788", 1100, 8040, 1, 290, 2, 49.090, 8.296, 10.5, 175}};
+            std::vector<dect2::AisBurstSpec> bursts;
+            double t = 0.1;
+            for (int k = 0; k < 8; k++)
+                for (const Sh& sh : ships) {
+                    const double dl = sh.sog * 1.852 * k * 6 / 3600 / 111.2 * std::cos(sh.cog * 3.14159265 / 180);
+                    bursts.push_back({pos(sh.mmsi, sh.lat + dl, sh.lon - dl * 0.3, sh.sog, sh.cog), (k & 1) ? 'A' : 'B', t}); t += 0.13;
+                    if (k == 1) { bursts.push_back({inl(sh.mmsi, sh.eni, sh.len, sh.eri, sh.cones, sh.dr, sh.load), 'A', t}); t += 0.13; }
+                    if (k == 2) { bursts.push_back({stat(sh.mmsi, sh.name, sh.dest), 'B', t}); t += 0.13; }
+                }
+            dect2::AisRenderConfig rc; rc.rate = 1.024e6; rc.durationSec = t + 0.5; rc.snrDb = 30;
+            const auto iq = dect2::renderAisBursts(bursts, rc);
+            sw::Signal in, out;
+            in.type = out.type = sw::PortType::IQ; in.iq.reserve(sw::kIqMax); out.iq.reserve(sw::kIqMax);
+            in.iqRate = rc.rate; in.centreHz = 162.0e6; in.silent = false;
+            const size_t n = (size_t)(rc.rate / 100);
+            for (size_t p = 0, b = 0; p + n <= iq.size(); p += n, b++) { in.iq.assign(iq.begin() + (long)p, iq.begin() + (long)(p + n)); const sw::Signal* ins[1] = {&in}; ai->process(ins, &out); if (b % 20 == 19) sw::rtlDecoderSync(ai); }
+            sw::rtlDecoderSync(ai);
+            // four weeks of visits for the evaluation
+            static const char* const names[] = {"MARIA THERESA", "VERTROUWEN", "RHEINGOLD", "SWISS PEARL", "ANNA", "GAS ONE", "DETTMER TANK 92", "AMADEUS STAR", "JENNY", "HENDRIKA", "OCEANUS", "STOLT RHINE"};
+            static const char* const types[] = {"Motortankschiff", "Motorgüterschiff", "Containerschiff", "Kabinenschiff", "Motorgüterschiff", "Gastankschiff", "Motortankschiff", "Kabinenschiff", "Motorgüterschiff", "Motorgüterschiff", "Containerschiff", "Motortankschiff"};
+            for (int i = 0; i < 260; i++) {
+                const int k = (int)(std::pow(u(g), 1.6) * 12);
+                const double hr = 5 + 15 * u(g);
+                const int64_t t0 = now - 86400 - (int64_t)(u(g) * 27 * 86400) - ((now % 86400) - (int64_t)(hr * 3600));
+                sw::aislog::Obs o; o.mmsi = 211000000 + (uint32_t)k; o.name = names[k]; o.type = types[k]; o.lengthM = k == 3 || k == 7 ? 135 : 86 + (k * 7) % 50;
+                o.draughtM = (float)(1.2 + u(g) * 1.9); o.loaded = u(g) < 0.6 ? 1 : 0; o.cones = k == 0 || k == 6 ? 1 + (int)(u(g) * 2) : k == 5 ? 1 : 0; o.sogKn = (float)(7 + u(g) * 6); o.cogDeg = u(g) < 0.5 ? 355 : 175;
+                sw::aislog::update(t0, o); sw::aislog::update(t0 + 300, o); sw::aislog::update(t0 + 600, o);
+                sw::aislog::tick(t0 + 3000);
+            }
+            sw::aisTestView(ai, what == "ais" ? 1 : 3, 211234560);
+        }
+        if (what == "fax") {
+            sw::Module* ai = rack.add("audio_in", 30, 50);
+            sw::Module* fx = rack.add("fax", 275, 50);
+            rack.connect(ai->id, 0, fx->id, 0, nullptr);
+            const std::string fd = (std::filesystem::temp_directory_path() / "sw_preview_fax").string();
+            std::filesystem::remove_all(fd);
+            std::filesystem::create_directories(fd);
+            // made-up surface charts: isobars around a low that moves east day by day
+            const int Wf = 900, Hf = 640;
+            for (int day = 0; day < 6; day++) for (int slot = 0; slot < 2; slot++) {
+                std::vector<unsigned char> im((size_t)Wf * Hf, 255);
+                const double lx = 180 + day * 95 + slot * 40, ly = 260 + day * 18, hx = 760 - day * 10, hy = 470;
+                for (int y = 0; y < Hf; y++) for (int x = 0; x < Wf; x++) {
+                    const double p = 1013 - 34 * std::exp(-((x - lx) * (x - lx) + (y - ly) * (y - ly)) / 30000.0) + 22 * std::exp(-((x - hx) * (x - hx) + (y - hy) * (y - hy)) / 50000.0) + 0.012 * y;
+                    const double f = std::fmod(p, 4.0);
+                    if (f < 0.25 || f > 3.75) im[(size_t)y * Wf + x] = 30;
+                    if ((x / 60 + y / 60) % 2 == 0 && x % 60 == 0) im[(size_t)y * Wf + x] = 170;
+                    if (u(g) < 0.004) im[(size_t)y * Wf + x] = 90;
+                }
+                for (int y = 0; y < 40; y++) for (int x = 0; x < Wf; x++) im[(size_t)y * Wf + x] = y < 2 || y > 37 ? 0 : 255;
+                std::time_t tt = (std::time_t)(now - (5 - day) * 86400);
+                std::tm l{}; localtime_r(&tt, &l);
+                char nm[96]; std::snprintf(nm, sizeof nm, "/Wetterfax_%04d-%02d-%02d_%s.png", l.tm_year + 1900, l.tm_mon + 1, l.tm_mday, slot ? "184512" : "052312");
+                stbi_write_png((fd + nm).c_str(), Wf, Hf, 1, im.data(), Wf);
+            }
+            sw::faxTestGallery(fx, fd, -3);
+        }
+        for (sw::Module* m : rack.modules()) if (std::string(m->typeId()) == sel) ui.selected = m->id;
     }
     // ADS-B in detail: own position Frankfurt, aircraft moving for two minutes (tracks), one with squawk 7700; argv[6] = the tab
     if (argc > 5 && std::string(argv[5]) == "adsbmap") {

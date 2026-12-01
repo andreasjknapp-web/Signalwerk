@@ -46,6 +46,10 @@ Module* makeSpeechProcessor();
 float speechTestFloor(Module* m);
 // Paket 10a: the weather fax gallery (decoders.cpp): the film's pictures (labels), sel < 0 counts from the newest
 std::vector<std::string> faxTestFilm(const std::string& dir, int sel, bool sameSlot);
+// previews: the new views
+void faxTestGallery(Module* m, const std::string& dir, int sel);
+void ismTestView(Module* m, int tab, int sel);
+void aisTestView(Module* m, int tab, uint32_t sel);
 // Paket 10a: the station alarm (wecker.cpp)
 Module* makeWecker();
 void weckerTestSet(Module* m, const std::string& entries, float thrDb);   // "name~khz~mode~action~times~on|..."

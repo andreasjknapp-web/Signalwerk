@@ -1789,9 +1789,9 @@ public:
     void view(float h) override {
         static const char* const tabs[] = {"Schiffe", "Rhein-Karte", "Logbuch", "Auswertung"};
         for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(tabs[i], tab_ == i)) { tab_ = i; if (i >= 2) startReport(); } }
-        ImGui::SameLine();
         gaugeLine();
         h -= ImGui::GetFrameHeightWithSpacing();
+        if (tab_ >= 2 && !repOnce_) { repOnce_ = true; startReport(); }
         if (tab_ == 1) { mapView(h); return; }
         if (tab_ == 2) { logView(h); return; }
         if (tab_ == 3) { reportView(h); return; }
@@ -1909,7 +1909,7 @@ public:
         kv("Rufzeichen", v->callsign);
         std::string dims = r.length;
         auto it = inland_.find(v->mmsi);
-        if (it != inland_.end() && it->second.beamM > 0) { char b[32]; std::snprintf(b, sizeof b, " × %.1f m", it->second.beamM); dims += b; }
+        if (it != inland_.end() && it->second.beamM > 0) { char b[32]; std::snprintf(b, sizeof b, " × %.1f m", it->second.beamM); for (char* c = b; *c; c++) if (*c == '.') *c = ','; dims += b; }
         else if (v->dimC + v->dimD > 0) dims += " × " + std::to_string(v->dimC + v->dimD) + " m";
         kv("Größe", dims);
         kv("Tiefgang", r.draught);
@@ -1933,6 +1933,7 @@ public:
     void gaugeLine() {
         std::lock_guard<std::mutex> lk(gMu_);
         if (!pegelOn_ || gaugeName_.empty()) return;
+        ImGui::SameLine(0, 24 * ImGui::GetStyle().FontScaleDpi);
         ImGui::PushStyleColor(ImGuiCol_Text, col::dim);
         if (gaugeCm_ >= 0) ImGui::Text("Pegel %s %.0f cm%s", gaugeName_.c_str(), gaugeCm_, trendKnown_ ? (trend_ > 0 ? " ↑" : trend_ < 0 ? " ↓" : " →") : "");
         else ImGui::Text("Pegel %s …", gaugeName_.c_str());
@@ -2026,7 +2027,7 @@ public:
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(v.type.c_str());
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(v.dir == 1 ? "zu Berg" : v.dir == -1 ? "zu Tal" : "–");
                 ImGui::TableNextColumn(); if (v.lengthM > 0) ImGui::Text("%.0f m", v.lengthM);
-                ImGui::TableNextColumn(); if (v.draughtM > 0) ImGui::Text("%.2f m", v.draughtM);
+                ImGui::TableNextColumn(); if (v.draughtM > 0) { char d[24]; std::snprintf(d, sizeof d, "%.2f m", v.draughtM); for (char* c = d; *c; c++) if (*c == '.') *c = ','; ImGui::TextUnformatted(d); }
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(v.loaded == 1 ? "beladen" : v.loaded == 0 ? "leer" : "");
                 ImGui::TableNextColumn(); if (v.cones > 0) ImGui::TextColored(col::v(col::warn), "%s", conesDe(v.cones).c_str());
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(ago((double)(v.end - v.start)).c_str());
@@ -2060,10 +2061,10 @@ public:
         ImGui::Dummy(ImVec2(W, bh + 36 * dpi));
         ui::heading("Rekorde");
         auto rec = [](const char* what, const aislog::Visit& v, const std::string& val) { if (v.mmsi) ImGui::Text("%s: %s – %s", what, val.c_str(), v.name.empty() ? std::to_string(v.mmsi).c_str() : v.name.c_str()); };
-        char b[48];
-        std::snprintf(b, sizeof b, "%.0f m", r.longest.lengthM); rec("längstes Schiff", r.longest, b);
-        std::snprintf(b, sizeof b, "%.2f m", r.deepest.draughtM); rec("größter Tiefgang", r.deepest, b);
-        std::snprintf(b, sizeof b, "%.1f km/h", r.fastest.maxSogKn * 1.852); rec("schnellstes", r.fastest, b);
+        auto de = [](const char* f, double v) { char b[48]; std::snprintf(b, sizeof b, f, v); std::string t = b; for (char& c : t) if (c == '.') c = ','; return t; };
+        rec("längstes Schiff", r.longest, de("%.0f m", r.longest.lengthM));
+        rec("größter Tiefgang", r.deepest, de("%.2f m", r.deepest.draughtM));
+        rec("schnellstes", r.fastest, de("%.1f km/h", r.fastest.maxSogKn * 1.852));
         ui::heading("Stammgäste");
         if (beginTable("##reg", 2, std::max(60.f, h - (ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y) - 8 * dpi))) {
             ImGui::TableSetupColumn("Schiff"); ImGui::TableSetupColumn("Besuche");
@@ -2196,6 +2197,9 @@ private:
     bool trendKnown_ = false;
     std::vector<aislog::Visit> visits_;
     aislog::Report rep_;
+    bool repOnce_ = false;
+public:
+    void testView(int tab, uint32_t sel) { tab_ = tab; sel_ = sel; repOnce_ = false; }
 };
 
 // ================================================================ APRS
@@ -2510,6 +2514,7 @@ public:
             if (ImGui::RadioButton(tabs[i], tab_ == i)) { tab_ = i; if (i > 0) startAnalysis(); }
         }
         h -= ImGui::GetFrameHeightWithSpacing();
+        if (tab_ > 0 && !anaOnce_) { anaOnce_ = true; startAnalysis(); }   // a tab restored from the settings
         if (tab_ == 1) { logbook(h); return; }
         if (tab_ == 2) { unknownView(h); return; }
         std::lock_guard<std::mutex> lk(mu_);
@@ -2784,6 +2789,7 @@ public:
         v.push_back(fieldBool("baender_wechseln", hop_));
         v.push_back(fieldInt("baender_s", hopS_, 20, 600));
         v.push_back(fieldInt("logbuch_zeitraum", period_, 0, 2));
+        v.push_back(fieldInt("reiter", tab_, 0, 2));
         return v;
     }
     void applySettings() override {
@@ -2824,6 +2830,9 @@ private:
     std::vector<sensorlog::Unknown> unk_;
     int64_t anaAt_ = 0;
     char nameBuf_[128] = "";
+    bool anaOnce_ = false;
+public:
+    void testView(int tab, int sel) { tab_ = tab; sel_ = sel; anaOnce_ = false; }
 };
 
 }  // namespace
@@ -2862,5 +2871,8 @@ bool adsbTestInfo(Module* m, uint32_t icao, double* distKm, double* bearing, int
     return false;
 }
 void ismTestRealtime(Module* m, bool on) { if (auto* i = dynamic_cast<IsmModule*>(m)) i->testRealtime(on); }
+
+void ismTestView(Module* m, int tab, int sel) { static_cast<IsmModule*>(m)->testView(tab, sel); }
+void aisTestView(Module* m, int tab, uint32_t sel) { static_cast<AisModule*>(m)->testView(tab, sel); }
 
 }  // namespace sw

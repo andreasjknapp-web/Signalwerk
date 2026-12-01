@@ -217,11 +217,19 @@ public:
         ch |= ui::toggle("##back", &back_);
         ImGui::SameLine(); ui::help("Nach dem Ende einer Einschaltzeit stellt der Wecker das SDR und den Empfänger wieder dorthin, wo sie vorher waren.");
         ui::label("Sendepläne");
-        if (ImGui::SmallButton("Priyom (Zahlensender)") && gOpenFolder) gOpenFolder("https://priyom.org/number-stations/station-schedule");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Signal bestimmen (sigidwiki)") && gOpenFolder) gOpenFolder("https://www.sigidwiki.com/wiki/Signal_Identification_Guide");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("DWD-Sendeplan") && gOpenFolder) gOpenFolder("https://www.dwd.de/sendeplan");
+        {   // the links, wrapped onto the next line when the panel is narrow
+            const char* const names[] = {"Priyom (Zahlensender)", "Signal bestimmen (sigidwiki)", "DWD-Sendeplan"};
+            const char* const urls[] = {"https://priyom.org/number-stations/station-schedule", "https://www.sigidwiki.com/wiki/Signal_Identification_Guide", "https://www.dwd.de/sendeplan"};
+            const float x0 = ImGui::GetCursorPosX(), right = ImGui::GetContentRegionMax().x;
+            for (int i = 0; i < 3; i++) {
+                const float w = ImGui::CalcTextSize(names[i]).x + ImGui::GetStyle().FramePadding.x * 2;
+                if (i > 0) {
+                    ImGui::SameLine();
+                    if (ImGui::GetCursorPosX() + w > right) { ImGui::NewLine(); ImGui::SetCursorPosX(x0); }
+                }
+                if (ImGui::SmallButton(names[i]) && gOpenFolder) gOpenFolder(urls[i]);
+            }
+        }
         ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
         ImGui::TextWrapped("Zeiten in Weltzeit (UTC), z. B. „05:10-05:25, 18:30-19:15“; leer = immer. „melden“ wacht im aktuellen IQ-Band, "
                            "„einschalten“ stellt SDR und Empfänger zur Zeit selbst um – ein Wetterfax- oder RTTY-Decoder dahinter zeichnet dann auf. "
