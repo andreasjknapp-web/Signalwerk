@@ -224,6 +224,11 @@ public:
         ts_.sampleRate = kind_ == kKiwi ? kKiwiRate : kRates[std::clamp(rateIdx_, 0, kRateCount - 1)];
         ts_.bandwidthMhz = ts_.sampleRate / 1e6;
         ts_.rateChosen = true;
+        if (kind_ == kRtlTcp) {   // the Radio-Pi: power for an active antenna, the HF input of sticks without upconverter, the correction
+            ts_.biasTee = netBias_;
+            ts_.radio["ds"] = netHf_ == 1 ? "i" : netHf_ == 2 ? "q" : "auto";
+            ts_.radio["ppm"] = std::to_string(netPpm_);
+        }
         netGainToTs();
         std::string err;
         if (!net_->start(ts_, *netRing_, err)) {
@@ -538,7 +543,21 @@ public:
         ImGui::SetNextItemWidth(120 * dpi);
         int p = netPort_ > 0 ? netPort_ : (kind_ == kRtlTcp ? 1234 : 5555);
         if (ImGui::InputInt("##port", &p, 0)) { netPort_ = std::clamp(p, 1, 65535); ch = true; }
-        if (kind_ == kRtlTcp) ch |= ui::comboI("Abtastrate", "##rate", &rateIdx_, kRateNames, kRateCount);
+        if (kind_ == kRtlTcp) {
+            ch |= ui::comboI("Abtastrate", "##rate", &rateIdx_, kRateNames, kRateCount);
+            static const char* const hf[] = {"automatisch (RTL-SDR Blog V4)", "direkt, Eingang I", "direkt, Eingang Q (V3, Nooelec)"};
+            ch |= ui::comboI("Kurzwelle < 24 MHz", "##nhf", &netHf_, hf, 3);
+            ui::label("Bias-T");
+            ch |= ui::toggle("##nbias", &netBias_);
+            ImGui::SameLine(); ui::help("Schickt 4,5 V über das Antennenkabel – für eine aktive Antenne (z. B. eine aktive Loop auf dem Dachboden) oder einen Vorverstärker. "
+                                        "Nur einschalten, wenn die Antenne das braucht; geht mit dem rtl_tcp der RTL-SDR-Blog-Treiber (V3/V4).");
+            float pp = (float)netPpm_;
+            if (ui::sliderF("Frequenzkorrektur", "##nppm", &pp, -100.f, 100.f, "%.0f ppm")) { netPpm_ = (int)std::lround(pp); ch = true; }
+            if (netHost_.empty()) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ui::kLabelW * dpi);
+                if (ImGui::SmallButton("Radio-Pi eintragen (radio-pi.local:1234)")) { netHost_ = "radio-pi.local"; netPort_ = 1234; ch = true; }
+            }
+        }
         ImGui::PushStyleColor(ImGuiCol_Text, col::faint);
         ImGui::TextWrapped(kind_ == kRtlTcp ? "Am anderen Rechner läuft „rtl_tcp -a 0.0.0.0“ mit dem Stick (Port 1234). Die Verbindung ist nicht verschlüsselt: nur im eigenen Netz."
                                            : "Ein SpyServer (Airspy oder RTL-SDR, Port 5555) im eigenen Netz oder im Internet. Die Bandbreite gibt der Server vor.");
@@ -680,7 +699,7 @@ public:
         auto dbl = [](const char* k, double& v) { return Field{k, [&v] { char t[32]; std::snprintf(t, sizeof t, "%.6f", v); return std::string(t); }, [&v](const std::string& s) { try { v = std::stod(s); } catch (...) {} }}; };
         return {fieldInt("quelle", kind_, 0, 3), fieldInt("stick", device_, 0, 15), fieldAtomicDouble("frequenz_hz", freqHz_), fieldInt("rate", rateIdx_, 0, kRateCount - 1),
                 fieldInt("kurzwelle", hfMode_, 0, 2), fieldInt("verstaerkung_zehntel_db", gainTenth_, -2, 600), fieldBool("rtl_agc", rtlAgc_),
-                fieldInt("ppm", ppm_, -200, 200), fieldBool("bias_t", biasTee_), fieldInt("automatik", agMode_, 0, 2),
+                fieldInt("ppm", ppm_, -200, 200), fieldBool("bias_t", biasTee_), fieldBool("netz_bias_t", netBias_), fieldInt("netz_kw", netHf_, 0, 2), fieldInt("netz_ppm", netPpm_, -200, 200), fieldInt("automatik", agMode_, 0, 2),
                 str("netz_rechner", netHost_), fieldInt("netz_port", netPort_, 0, 65535), str("kiwi", kiwiHost_), str("kiwi_name", kiwiName_),
                 fieldBool("kiwi_agc", kiwiAgc_), dbl("kiwi_verstaerkung", kiwiGain_), dbl("breite", lat_), dbl("laenge", lon_)};
     }
@@ -708,7 +727,8 @@ private:
     bool primed_ = false;
     std::atomic<uint32_t> underruns_{0}, dropped_{0};
     int kind_ = kUsb, device_ = 0, rateIdx_ = 4, hfMode_ = 0, gainTenth_ = sticks::kGainStick, ppm_ = 0, usedIdx_ = 0, netPort_ = 0, agMode_ = 0;
-    bool rtlAgc_ = false, biasTee_ = false, biasOn_ = false, kiwiAgc_ = true;   // ppm_ / biasTee_: only from old chains (now the stick's)
+    bool rtlAgc_ = false, biasTee_ = false, biasOn_ = false, kiwiAgc_ = true, netBias_ = false;
+    int netHf_ = 0, netPpm_ = 0;   // rtl_tcp: HF input (0 auto, 1 I, 2 Q), correction   // ppm_ / biasTee_: only from old chains (now the stick's)
     double kiwiGain_ = 50, lat_ = 51.0, lon_ = 10.0;
     std::string netHost_, kiwiHost_, kiwiName_, filter_, netAddr_;
     unsigned cfgVer_ = 0;

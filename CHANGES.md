@@ -371,3 +371,9 @@ nachgebildeten Stick (Antennenrauschen, starker Träger, Eigenrauschen, 8 Bit, B
 - `tools/funkbude/signalwerk_kopplung.py`: Verbindung zu Signalwerks rigctl-Server (Frequenz/Betriebsart verfolgen, abstimmen,
   Neuverbindung), EiBi-Zeit- und Tageslogik (über Mitternacht, „Mo-Fr“, „1245“), Senderfinder, EiBi-Leser; Anleitung zum Einbau.
 - Geprüft mit `test_signalwerk_kopplung.py` gegen einen nachgebildeten und gegen den echten rigctl-Server (`test_rigctl --halten`).
+
+## Paket 10e: Radio-Pi (02.12.2026)
+
+- `pi/radio-pi/install.sh`: Radio-Pi in einem Schritt (RTL-SDR-Blog-Treiber, DVB-Treiber sperren, rtl_tcp-Dienst, Stickprüfung).
+- SDR-Modul, Quelle rtl_tcp: Bias-T, Kurzwelleneingang (automatisch / I / Q), Frequenzkorrektur, Knopf „Radio-Pi eintragen“.
+- `tests/test_sdr.cpp`: die Einstellungen kommen als rtl_tcp-Befehle beim Server an (0x0e Bias-T, 0x09 Direkt Q, 0x05 ppm, 250 kS/s).

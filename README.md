@@ -248,6 +248,11 @@ Gespeichert wird in `%APPDATA%\Signalwerk` (Ketten im Unterordner `Ketten`).
 - **Logbuch und Auswertung:** jeder Besuch (Zeit, Richtung, Tiefgang, Ladung, Gefahrgut); Stammgäste, Tageszeiten, Wochentage, Rekorde.
 - **Pegel:** Wasserstand eines wählbaren Rheinpegels und des Richtpegels Kaub von PEGELONLINE (freie Daten der WSV), mit Trend.
 
+**Radio-Pi (rtl_tcp):** ein eigener Pi mit Stick (z. B. RTL-SDR Blog V4) an der Antenne auf dem Dachboden. Einrichten mit
+`sudo sh install.sh` aus `Pi-Helfer/radio-pi` (Treiber, Fernseh-Treiber sperren, rtl_tcp als Dienst). In Signalwerk: SDR-Modul,
+Quelle „rtl_tcp“, „Radio-Pi eintragen“; dort auch **Bias-T** (Strom für eine aktive Antenne), **Kurzwelle < 24 MHz** (automatisch für
+den V4, direkt I/Q für Sticks ohne Aufwärtsmischer) und **Frequenzkorrektur**. 0,25 MS/s reichen für einen Sender und schonen das WLAN.
+
 **Funkbude koppeln:** Ordner `Funkbude-Kopplung` im Download (`tools/funkbude/`): `signalwerk_kopplung.py` lässt die Funkbude über
 rigctl sehen, worauf Signalwerk steht, und den passenden EiBi-Sender markieren; ein Klick in der Funkbude stimmt Signalwerk ab.
 Anleitung in `ANLEITUNG.md`.

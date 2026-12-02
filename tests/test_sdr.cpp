@@ -89,6 +89,7 @@ struct FakeRtlTcp {
         return true;
     }
     bool sawFreq(uint32_t hz) { std::lock_guard<std::mutex> lk(mu); for (auto& [c, v] : cmds) if (c == 1 && v == hz) return true; return false; }
+    bool saw(int cmd, uint32_t v) { std::lock_guard<std::mutex> lk(mu); for (auto& [c, x] : cmds) if (c == cmd && x == v) return true; return false; }
     ~FakeRtlTcp() { quit.store(true); if (ls != (sock_t)-1) CLOSESOCK(ls); if (th.joinable()) th.join(); }
 };
 
@@ -152,6 +153,31 @@ int main() {
         sdrTestTune(m.get(), 145.8e6, 0, &why);
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         CHECK(srv.sawFreq(145800000), "the retune did not reach the server");
+        m->stop();
+    }
+    // ---------------------------------------------------------------- the Radio-Pi: bias-T, HF input, correction, 0.25 MS/s reach rtl_tcp
+    {
+        FakeRtlTcp srv;
+        CHECK(srv.start(), "fake rtl_tcp server did not start");
+        std::unique_ptr<Module> m{makeRtlSdr()};
+        sdrTestSetSource(m.get(), 2, "127.0.0.1", srv.port);
+        for (auto& f : m->fields()) {
+            if (f.key == "netz_bias_t") f.set("1");
+            if (f.key == "netz_kw") f.set("2");
+            if (f.key == "netz_ppm") f.set("-7");
+            if (f.key == "rate") f.set("0");
+        }
+        std::string why;
+        sdrTestTune(m.get(), 6.07e6, 0, &why);
+        std::string err;
+        const bool ok = m->start(&err);
+        CHECK(ok, "rtl_tcp start: %s", err.c_str());
+        for (int b = 0; b < 40 && ok; b++) { Signal out; out.iq.reserve(kIqMax); m->process(nullptr, &out); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+        CHECK(srv.saw(0x0e, 1), "bias-T not sent");
+        CHECK(srv.saw(0x09, 2), "direct sampling Q not sent");
+        CHECK(srv.saw(0x05, (uint32_t)-7), "ppm -7 not sent");
+        CHECK(srv.saw(0x02, 250000), "0.25 MS/s not sent");
+        CHECK(srv.sawFreq(6070000), "6070 kHz not sent");
         m->stop();
     }
     // ---------------------------------------------------------------- automatic gain on a simulated stick
